@@ -22,6 +22,8 @@ function randomHex(bytes: number): string {
   return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+const log = (event: string, data: Record<string, unknown> = {}) => console.log(JSON.stringify({ registry: true, event, ...data }));
+
 const appIndexOf = (clientId: string) => BUILT_IN_APPS.findIndex((a) => a.clientId === clientId);
 
 /** Singleton durable object that tracks which friend is (to be) registered on which built-in app. */
@@ -69,6 +71,7 @@ export class Registry extends DurableObject<Env> {
     };
     entries.push(entry);
     await this.save(entries);
+    log('access_requested', { name, app: appIndexOf(clientId) + 1 });
     return { token: entry.token!, status: this.toStatus(entry) };
   }
 
@@ -103,6 +106,7 @@ export class Registry extends DurableObject<Env> {
     e.status = 'active';
     delete e.email;
     await this.save(entries);
+    log('access_granted', { name: e.name, app: appIndexOf(e.clientId) + 1 });
     return true;
   }
 
@@ -111,6 +115,7 @@ export class Registry extends DurableObject<Env> {
     const next = entries.filter((x) => x.id !== id);
     if (next.length === entries.length) return false;
     await this.save(next);
+    log('access_removed', { name: entries.find((x) => x.id === id)?.name });
     return true;
   }
 

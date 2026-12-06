@@ -28,6 +28,10 @@ interface Player {
   library: LibraryStatus;
   loaded: number;
   total: number;
+  stage?: string;
+  skipped?: number;
+  logCount: number;
+  libStartedAt?: number;
   sources: string[];
   tracks: TrackIn[];
   pending?: TrackIn[];
@@ -92,6 +96,19 @@ export class Lobby extends DurableObject<Env> {
   private hostTimer?: ReturnType<typeof setTimeout>;
   private emptyTimer?: ReturnType<typeof setTimeout>;
 
+  /** Structured log line (visible in Cloudflare Workers Logs / `wrangler tail`). */
+  private log(event: string, data: Record<string, unknown> = {}, level: 'info' | 'warn' | 'error' = 'info') {
+    const line = JSON.stringify({ lobby: this.code, event, phase: this.phase, ...data });
+    if (level === 'error') console.error(line);
+    else if (level === 'warn') console.warn(line);
+    else console.log(line);
+  }
+
+  private who(id: string) {
+    const p = this.players.get(id);
+    return { player: p?.name ?? id, playerId: id };
+  }
+
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
       return new Response('Expected WebSocket', { status: 426 });
@@ -120,7 +137,7 @@ export class Lobby extends DurableObject<Env> {
           this.handle(playerId, msg);
         }
       } catch (err) {
-        console.error('message handling failed', err);
+        this.log('message_failed', { ...(playerId ? this.who(playerId) : {}), type: (msg as { t?: string })?.t, error: String(err) }, 'error');
       }
     });
     const onGone = () => {
@@ -142,15 +159,23 @@ export class Lobby extends DurableObject<Env> {
     if (this.initialized && this.players.size === 0) this.reset();
 
     if (!this.initialized) {
-      if (!msg.create) return this.fail(ws, 'not_found', 'This lobby does not exist (anymore).');
+      if (!msg.create) {
+        this.code = code;
+        this.log('join_unknown_lobby', { playerId: id, name: cleanName(msg.name) }, 'warn');
+        return this.fail(ws, 'not_found', 'This lobby does not exist (anymore).');
+      }
       this.initialized = true;
       this.code = code;
       this.hostId = id;
+      this.log('lobby_created', { playerId: id, name: cleanName(msg.name) });
     } else if (msg.create && !this.players.has(id)) {
       return this.fail(ws, 'code_taken', 'Lobby code already in use');
     }
 
-    if (this.kicked.has(id)) return this.fail(ws, 'kicked', 'You were kicked from this lobby.');
+    if (this.kicked.has(id)) {
+      this.log('kicked_player_rejected', { playerId: id }, 'warn');
+      return this.fail(ws, 'kicked', 'You were kicked from this lobby.');
+    }
 
     let p = this.players.get(id);
     if (p) {
@@ -162,9 +187,11 @@ export class Lobby extends DurableObject<Env> {
           /* ignore */
         }
       }
+      const offlineMs = p.disconnectedAt ? Date.now() - p.disconnectedAt : 0;
       p.ws = ws;
       p.connected = true;
       p.disconnectedAt = undefined;
+      this.log('player_reconnected', { ...this.who(id), offlineMs, library: p.library, tracks: p.tracks.length });
       if (typeof msg.avatar === 'string') p.avatar = msg.avatar.slice(0, 500);
     } else {
       if (this.players.size >= MAX_PLAYERS) return this.fail(ws, 'full', 'Lobby is full');
@@ -180,10 +207,12 @@ export class Lobby extends DurableObject<Env> {
         library: 'none',
         loaded: 0,
         total: 0,
+        logCount: 0,
         sources: [],
         tracks: [],
       };
       this.players.set(id, p);
+      this.log('player_joined', { ...this.who(id), players: this.players.size });
     }
 
     if (this.emptyTimer) {
@@ -201,6 +230,7 @@ export class Lobby extends DurableObject<Env> {
     p.ws = undefined;
     p.connected = false;
     p.disconnectedAt = Date.now();
+    this.log('player_disconnected', { ...this.who(id), library: p.library, uploading: !!p.pending });
     if (p.pending) {
       // upload was interrupted; client re-uploads after reconnecting
       p.pending = undefined;
@@ -224,6 +254,7 @@ export class Lobby extends DurableObject<Env> {
       const host = this.players.get(this.hostId);
       if (!host || !host.connected) {
         this.reassignHost();
+        this.log('host_reassigned', { from: host?.name, ...this.who(this.hostId) });
         this.broadcast();
       }
     }, HOST_GRACE_MS);
@@ -239,6 +270,7 @@ export class Lobby extends DurableObject<Env> {
     const p = this.players.get(id);
     if (!p) return;
     this.players.delete(id);
+    this.log('player_removed', { player: p.name, playerId: id, players: this.players.size });
     if (p.ws) {
       try {
         p.ws.close(1000, 'Left lobby');
@@ -259,6 +291,7 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private reset() {
+    if (this.initialized) this.log('lobby_reset');
     this.clearTimers();
     this.initialized = false;
     this.phase = 'lobby';
@@ -299,21 +332,47 @@ export class Lobby extends DurableObject<Env> {
       case 'rename':
         p.name = this.uniqueName(cleanName(msg.name), id);
         break;
-      case 'lib_progress':
+      case 'lib_progress': {
+        const loaded = Math.max(0, Number(msg.loaded) || 0);
         if (p.library === 'ready' && !p.pending) return;
+        // Late progress from a failed load must not turn "error" back into "loading";
+        // a retry always starts with loaded = 0.
+        if (p.library === 'error' && loaded > 0) return;
+        if (p.library !== 'loading') {
+          p.libStartedAt = Date.now();
+          this.log('library_loading', this.who(id));
+        }
         p.library = 'loading';
-        p.loaded = Math.max(0, Number(msg.loaded) || 0);
+        p.loaded = loaded;
         p.total = Math.max(0, Number(msg.total) || 0);
+        p.stage = typeof msg.stage === 'string' ? msg.stage.slice(0, 80) : undefined;
         break;
+      }
       case 'lib_error':
         p.library = p.tracks.length ? 'ready' : 'error';
+        p.stage = undefined;
+        this.log('library_failed', { ...this.who(id), error: String(msg.message).slice(0, 300), loaded: p.loaded, total: p.total }, 'warn');
         break;
+      case 'log': {
+        if (p.logCount++ >= 500) return;
+        const level = msg.level === 'error' || msg.level === 'warn' ? msg.level : 'info';
+        let data = '';
+        try {
+          data = JSON.stringify(msg.data ?? {}).slice(0, 3000);
+        } catch {
+          /* ignore */
+        }
+        this.log('client', { ...this.who(id), msg: String(msg.msg).slice(0, 300), data }, level);
+        return;
+      }
       case 'lib_begin':
         p.sources = Array.isArray(msg.sources)
           ? msg.sources.slice(0, 5000).map((s) => String(s).slice(0, 200))
           : [];
         p.pending = [];
         p.library = 'uploading';
+        p.stage = undefined;
+        p.skipped = Math.max(0, Number(msg.skipped) || 0);
         p.loaded = 0;
         p.total = Math.min(Number(msg.total) || 0, MAX_TRACKS_PER_PLAYER);
         break;
@@ -332,11 +391,20 @@ export class Lobby extends DurableObject<Env> {
         p.library = 'ready';
         p.loaded = p.total = p.tracks.length;
         this.rebuildIndex();
+        this.log('library_ready', {
+          ...this.who(id),
+          tracks: p.tracks.length,
+          sources: p.sources.length,
+          skipped: p.skipped,
+          tookMs: p.libStartedAt ? Date.now() - p.libStartedAt : undefined,
+          poolSize: this.index.groups.length,
+        });
         break;
       case 'settings':
         if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can change settings');
         if (this.phase !== 'lobby' && this.phase !== 'finished') return;
         this.settings = mergeSettings(this.settings, msg.settings);
+        this.log('settings_changed', { settings: this.settings });
         break;
       case 'start':
         if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can start the game');
@@ -370,6 +438,7 @@ export class Lobby extends DurableObject<Env> {
         if (!isHost || msg.id === id || !this.players.has(msg.id)) return;
         const target = this.players.get(msg.id)!;
         this.kicked.add(msg.id);
+        this.log('player_kicked', { by: p.name, ...this.who(msg.id) });
         if (target.ws) this.send(target.ws, { t: 'error', code: 'kicked', message: 'You were kicked from this lobby.' });
         this.removePlayer(msg.id);
         return;
@@ -382,6 +451,7 @@ export class Lobby extends DurableObject<Env> {
         this.endReason = undefined;
         break;
       case 'leave':
+        this.log('player_left', this.who(id));
         this.removePlayer(id);
         return;
       default:
@@ -404,6 +474,12 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private startGame(host: Player) {
+    this.log('game_started', {
+      by: host.name,
+      settings: this.settings,
+      players: [...this.players.values()].map((p) => ({ name: p.name, library: p.library, tracks: p.tracks.length })),
+      poolSize: this.index.groups.length,
+    });
     for (const p of this.players.values()) p.score = 0;
     this.roundsPlayed = 0;
     this.endReason = undefined;
@@ -422,7 +498,10 @@ export class Lobby extends DurableObject<Env> {
       const groups = (this.index.playerGroups.get(p.id) ?? []).filter((gi) => !this.isPlayed(this.index.groups[gi]));
       if (groups.length) candidates.push({ p, groups });
     }
-    if (!candidates.length) return false;
+    if (!candidates.length) {
+      this.log('no_songs_left', { played: this.played.size, poolSize: this.index.groups.length }, 'warn');
+      return false;
+    }
 
     const pick = candidates[shuffleIndex(candidates.length)];
     const group = this.index.groups[pick.groups[shuffleIndex(pick.groups.length)]];
@@ -440,6 +519,15 @@ export class Lobby extends DurableObject<Env> {
       waitingFor: new Set(),
     };
     this.phase = 'voting';
+    this.log('round_started', {
+      round: this.round.number,
+      pickedFrom: pick.p.name,
+      track: `${track.n} – ${track.a.map((a) => a[1]).join(', ')}`,
+      trackId: track.i,
+      owners: [...group.owners.keys()].map((pid) => this.players.get(pid)?.name ?? pid),
+      versions: group.trackIds.length,
+      candidates: candidates.length,
+    });
     this.clearVoteTimer();
     this.voteTimer = setTimeout(() => this.endVoting(), this.settings.voteSeconds * 1000 + 300);
 
@@ -484,6 +572,13 @@ export class Lobby extends DurableObject<Env> {
     }
 
     r.reveal = { owners, votes, deltas };
+    this.log('round_revealed', {
+      round: r.number,
+      owners: owners.map((o) => this.players.get(o.id)?.name),
+      votes: Object.fromEntries(Object.entries(votes).map(([pid, t]) => [this.players.get(pid)?.name ?? pid, t.map((x) => this.players.get(x)?.name ?? x)])),
+      deltas: Object.fromEntries(Object.entries(deltas).map(([pid, d]) => [this.players.get(pid)?.name ?? pid, d])),
+      endedEarly: Date.now() < r.endsAt,
+    });
     r.waitingFor = new Set([...this.players.values()].filter((p) => p.connected).map((p) => p.id));
     this.roundsPlayed = r.number;
     this.phase = 'reveal';
@@ -507,6 +602,11 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private finish(reason?: string) {
+    this.log('game_finished', {
+      reason,
+      rounds: this.roundsPlayed,
+      scores: Object.fromEntries([...this.players.values()].map((p) => [p.name, p.score])),
+    });
     this.clearVoteTimer();
     this.phase = 'finished';
     this.round = undefined;
@@ -535,6 +635,8 @@ export class Lobby extends DurableObject<Env> {
           library: p.library,
           loaded: p.loaded,
           total: p.total,
+          stage: p.library === 'loading' ? p.stage : undefined,
+          skipped: p.skipped || undefined,
         })),
       round: r && {
         number: r.number,
@@ -579,6 +681,7 @@ export class Lobby extends DurableObject<Env> {
   }
 
   private fail(ws: WebSocket, code: ErrorCode, message: string): undefined {
+    if (code !== 'not_found' && code !== 'kicked') this.log('connection_rejected', { code }, 'warn');
     this.send(ws, { t: 'error', code, message });
     try {
       ws.close(4001, code);

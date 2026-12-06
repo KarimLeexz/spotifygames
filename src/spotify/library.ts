@@ -1,6 +1,6 @@
 import { songKey } from '../../shared/matching';
 import type { TrackIn } from '../../shared/protocol';
-import { allPages, pool, spotify, SpotifyError } from './api';
+import { allPages, apiStats, pool, spotify, SpotifyError } from './api';
 
 export interface Profile {
   id: string;
@@ -72,20 +72,43 @@ function pickImage(images: Image[] | undefined, target: number): string | undefi
 export interface Library {
   sources: string[];
   tracks: TrackIn[];
+  /** Estimated number of tracks that could not be loaded (skipped pages). */
+  skipped: number;
 }
 
-export type ProgressFn = (loaded: number, total: number) => void;
+export type ProgressFn = (loaded: number, total: number, stage: string) => void;
+export type LogFn = (level: 'info' | 'warn' | 'error', msg: string, data?: Record<string, unknown>) => void;
+
+/** Give up when more than this share of pages failed. */
+const MAX_FAILED_SHARE = 0.2;
 
 /**
  * Collects liked songs, all tracks of saved albums and all tracks of playlists the user
  * owns or collaborates on (Spotify does not expose items of merely followed playlists).
+ * Single failing pages are skipped (and reported) instead of failing the whole library.
  */
-export async function fetchLibrary(me: Profile, onProgress: ProgressFn): Promise<Library> {
+export async function fetchLibrary(me: Profile, onProgress: ProgressFn, log: LogFn = () => {}): Promise<Library> {
+  const t0 = performance.now();
   const sources: string[] = [];
   const byId = new Map<string, TrackIn>();
   let loaded = 0;
   let total = 0;
-  const report = () => onProgress(loaded, Math.max(total, loaded));
+  let stage = 'Starting';
+  let pagesOk = 0;
+  let pagesFailed = 0;
+  let skipped = 0;
+  let lastError: unknown = null;
+  const report = () => onProgress(loaded, Math.max(total, loaded), stage);
+
+  const pageFailed = (what: string, estimatedTracks: number) => (err: unknown) => {
+    pagesFailed++;
+    skipped += estimatedTracks;
+    lastError = err;
+    log('warn', `page failed: ${what}`, {
+      status: err instanceof SpotifyError ? err.status : undefined,
+      error: (err as Error)?.message,
+    });
+  };
 
   const add = (t: TrackObj | null | undefined, source: number, album?: { name: string; images?: Image[] }) => {
     if (!t || !t.id || t.is_local || (t.type && t.type !== 'track')) return;
@@ -111,57 +134,98 @@ export async function fetchLibrary(me: Profile, onProgress: ProgressFn): Promise
   };
 
   // Overview requests first, so the progress bar knows the total.
+  stage = 'Reading library overview';
+  report();
   const [likedFirst, albums, playlists] = await Promise.all([
     spotify<{ total: number }>('/me/tracks?limit=1'),
     allPages<{ album: AlbumObj }>('/me/albums', 50),
     allPages<PlaylistObj>('/me/playlists', 50),
   ]);
   const ownPlaylists = playlists.filter((p) => p && (p.owner?.id === me.id || p.collaborative));
+  const likedTotal = likedFirst?.total ?? 0;
   total =
-    (likedFirst?.total ?? 0) +
+    likedTotal +
     albums.reduce((n, a) => n + (a.album?.tracks?.total ?? 0), 0) +
     ownPlaylists.reduce((n, p) => n + ((p.items ?? p.tracks)?.total ?? 0), 0);
-  report();
+  log('info', 'library overview', {
+    liked: likedTotal,
+    albums: albums.length,
+    playlists: playlists.length,
+    ownPlaylists: ownPlaylists.length,
+    expectedItems: total,
+  });
 
   // Liked songs
+  stage = 'Liked Songs';
+  report();
   const liked = sources.push('Liked Songs') - 1;
-  await allPages<{ track: TrackObj }>('/me/tracks', 50, (items) => {
-    for (const it of items) add(it.track, liked);
-    loaded += items.length;
-    report();
+  await allPages<{ track: TrackObj }>('/me/tracks', 50, {
+    onPage: (items) => {
+      pagesOk++;
+      for (const it of items) add(it.track, liked);
+      loaded += items.length;
+      report();
+    },
+    onPageError: pageFailed('liked songs', 50),
   });
 
   // Saved albums (all tracks)
+  let albumsDone = 0;
+  stage = `Albums 0 / ${albums.length}`;
+  report();
   await pool(albums, 4, async ({ album }) => {
     if (!album) return;
     const src = sources.push(`Album · ${album.name}`) - 1;
     const first = album.tracks?.items ?? [];
     for (const t of first) add(t, src, album);
     loaded += first.length;
-    report();
     const totalTracks = album.tracks?.total ?? first.length;
     for (let offset = first.length; offset < totalTracks; offset += 50) {
-      const page = await spotify<{ items: TrackObj[] }>(`/albums/${album.id}/tracks?limit=50&offset=${offset}`);
-      for (const t of page?.items ?? []) add(t, src, album);
-      loaded += page?.items?.length ?? 0;
-      report();
+      try {
+        const page = await spotify<{ items: TrackObj[] }>(`/albums/${album.id}/tracks?limit=50&offset=${offset}`);
+        pagesOk++;
+        for (const t of page?.items ?? []) add(t, src, album);
+        loaded += page?.items?.length ?? 0;
+      } catch (err) {
+        pageFailed(`album "${album.name}"`, Math.min(50, totalTracks - offset))(err);
+      }
     }
+    stage = `Albums ${++albumsDone} / ${albums.length}`;
+    report();
   });
 
   // Own + collaborative playlists
+  let playlistsDone = 0;
+  stage = `Playlists 0 / ${ownPlaylists.length}`;
+  report();
   await pool(ownPlaylists, 3, async (pl) => {
     const src = sources.push(`Playlist · ${pl.name}`) - 1;
-    try {
-      await allPages<PlaylistItem>(`/playlists/${pl.id}/items`, 50, (items) => {
+    await allPages<PlaylistItem>(`/playlists/${pl.id}/items`, 50, {
+      onPage: (items) => {
+        pagesOk++;
         for (const it of items) add(it?.item ?? it?.track, src);
         loaded += items.length;
         report();
-      });
-    } catch (err) {
-      // A single broken/unavailable playlist should not break the whole library.
-      console.warn(`Skipping playlist ${pl.name}`, err);
-    }
+      },
+      onPageError: pageFailed(`playlist "${pl.name}"`, 50),
+    });
+    stage = `Playlists ${++playlistsDone} / ${ownPlaylists.length}`;
+    report();
   });
 
-  return { sources, tracks: [...byId.values()] };
+  const pages = pagesOk + pagesFailed;
+  const durationMs = Math.round(performance.now() - t0);
+  log(pagesFailed ? 'warn' : 'info', 'library loaded', {
+    uniqueTracks: byId.size,
+    items: loaded,
+    pages,
+    pagesFailed,
+    skippedEstimate: skipped,
+    durationMs,
+    ...apiStats,
+  });
+  if (pagesFailed && (pagesFailed > pages * MAX_FAILED_SHARE || byId.size === 0)) {
+    throw lastError instanceof Error ? lastError : new Error('Too many Spotify requests failed');
+  }
+  return { sources, tracks: [...byId.values()], skipped };
 }
