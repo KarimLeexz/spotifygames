@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import type { LogFn } from '../spotify/library';
 import { getDevices, playbackErrorMessage, playTrack, type Device } from '../spotify/playback';
 import { load, save } from '../storage';
 import { IconPlay, IconRefresh, useToast } from './ui';
@@ -14,13 +15,14 @@ export interface Playback {
   play(trackId: string): Promise<void>;
 }
 
-export function usePlayback(): Playback {
+export function usePlayback(log: LogFn = () => {}): Playback {
   const toast = useToast();
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceId, setDeviceIdState] = useState<string>(() => load<string>('sg.device') ?? '');
   const [loading, setLoading] = useState(false);
 
   const setDeviceId = (id: string) => {
+    log('info', 'device selected', { device: id === OFF ? 'off' : id });
     save('sg.device', id);
     setDeviceIdState(id);
   };
@@ -30,12 +32,14 @@ export function usePlayback(): Playback {
     try {
       const list = await getDevices();
       setDevices(list);
+      log('info', 'devices', { devices: list.map((d) => `${d.name} (${d.type}${d.is_active ? ', active' : ''})`) });
       const stored = load<string>('sg.device') ?? '';
       // Auto-pick a device if nothing (valid) is selected yet.
       if (stored !== OFF && !list.some((d) => d.id === stored) && list.length) {
         setDeviceId((list.find((d) => d.is_active) ?? list[0]).id);
       }
     } catch (err) {
+      log('warn', 'device list failed', { error: playbackErrorMessage(err) });
       toast(playbackErrorMessage(err), 'error');
     } finally {
       setLoading(false);
@@ -51,12 +55,16 @@ export function usePlayback(): Playback {
       const id = load<string>('sg.device') ?? '';
       if (id === OFF) return;
       if (!id) {
+        log('warn', 'play skipped: no device selected', { trackId });
         toast('Pick a Spotify device to hear the songs.', 'warning');
         return;
       }
+      const t0 = performance.now();
       try {
         await playTrack(id, trackId);
+        log('info', 'playback started', { trackId, ms: Math.round(performance.now() - t0) });
       } catch (err) {
+        log('warn', 'playback failed', { trackId, error: playbackErrorMessage(err) });
         toast(playbackErrorMessage(err), 'error');
       }
     },

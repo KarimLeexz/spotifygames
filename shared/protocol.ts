@@ -63,6 +63,10 @@ export interface PublicPlayer {
   /** Progress while loading/uploading, track count when ready */
   loaded: number;
   total: number;
+  /** What the library loader is currently doing, e.g. "Liked Songs" or "Spotify rate limit, waiting 20 s". */
+  stage?: string;
+  /** Tracks that could not be loaded (skipped Spotify pages). */
+  skipped?: number;
 }
 
 export interface TrackInfo {
@@ -112,9 +116,9 @@ export interface LobbyView {
 
 export type ClientMsg =
   | { t: 'hello'; id: string; secret: string; name: string; avatar?: string; create?: boolean }
-  | { t: 'lib_progress'; loaded: number; total: number }
+  | { t: 'lib_progress'; loaded: number; total: number; stage?: string }
   | { t: 'lib_error'; message: string }
-  | { t: 'lib_begin'; sources: string[]; total: number }
+  | { t: 'lib_begin'; sources: string[]; total: number; skipped?: number }
   | { t: 'lib_chunk'; tracks: TrackIn[] }
   | { t: 'lib_end' }
   | { t: 'settings'; settings: Partial<Settings> }
@@ -127,7 +131,8 @@ export type ClientMsg =
   | { t: 'to_lobby' }
   | { t: 'leave' }
   | { t: 'rename'; name: string }
-  | { t: 'ping' };
+  | { t: 'ping' }
+  | { t: 'log'; level: 'info' | 'warn' | 'error'; msg: string; data?: Record<string, unknown> };
 
 export type ServerMsg =
   | { t: 'state'; state: LobbyView }

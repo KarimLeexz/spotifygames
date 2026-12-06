@@ -20,12 +20,22 @@ function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: str
     return { text: 'Ready', ok: true, cls: 'text-success' };
   }
   switch (p.library) {
-    case 'loading':
-      return { text: p.total ? `Loading library ${p.loaded.toLocaleString()} / ${p.total.toLocaleString()}` : 'Loading library…', busy: true };
+    case 'loading': {
+      const count = p.total ? `${p.loaded.toLocaleString()} / ${p.total.toLocaleString()}` : '';
+      const rateLimited = p.stage?.startsWith('Spotify rate limit');
+      return {
+        text: [rateLimited ? '' : 'Loading', count, p.stage].filter(Boolean).join(' · ') || 'Loading library…',
+        busy: true,
+        cls: rateLimited ? 'text-warning' : undefined,
+      };
+    }
     case 'uploading':
       return { text: `Uploading ${p.loaded.toLocaleString()} / ${p.total.toLocaleString()}`, busy: true };
     case 'ready':
-      return { text: `${p.total.toLocaleString()} songs`, cls: 'text-base-content/60' };
+      return {
+        text: `${p.total.toLocaleString()} songs${p.skipped ? ` (≈${p.skipped.toLocaleString()} skipped)` : ''}`,
+        cls: 'text-base-content/60',
+      };
     case 'error':
       return { text: 'Library failed', cls: 'text-error' };
     default:

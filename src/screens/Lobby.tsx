@@ -7,7 +7,9 @@ import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../componen
 import { CopyButton, useToast } from '../components/ui';
 import { APP_URL } from '../env';
 import { LobbyClient, randomLobbyCode, type ConnStatus } from '../net/lobbyClient';
-import { fetchLibrary, type Library, type Profile } from '../spotify/library';
+import { setRateLimitListener } from '../spotify/api';
+import { appLabel, getAppChoice } from '../spotify/apps';
+import { fetchLibrary, type Library, type LogFn, type Profile } from '../spotify/library';
 import { playerIdentity } from '../storage';
 
 let cachedLibrary: { userId: string; lib: Library } | null = null;
@@ -27,7 +29,17 @@ export function LobbyScreen({ code, create, profile }: Props) {
   const [clockOffset, setClockOffset] = useState(0);
   const clientRef = useRef<LobbyClient | null>(null);
   const uploading = useRef(false);
-  const playback = usePlayback();
+  const runRef = useRef(0);
+  const infoSent = useRef(false);
+
+  /** Logs to the browser console and to the server (Cloudflare logs). */
+  const clientLog = useCallback<LogFn>((level, msg, data) => {
+    const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
+    fn(`[whose-song] ${msg}`, data ?? '');
+    clientRef.current?.send({ t: 'log', level, msg, data });
+  }, []);
+
+  const playback = usePlayback(clientLog);
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
 
@@ -37,9 +49,19 @@ export function LobbyScreen({ code, create, profile }: Props) {
       onState: (s) => {
         setClockOffset(s.serverNow - Date.now());
         setView(s);
+        if (!infoSent.current) {
+          infoSent.current = true;
+          clientLog('info', 'client info', {
+            userAgent: navigator.userAgent,
+            language: navigator.language,
+            app: appLabel(getAppChoice()),
+            spotifyUser: profile.id,
+          });
+        }
       },
       onPlay: (_round, trackId) => void playbackRef.current.play(trackId),
       onError: (errCode, message, fatal) => {
+        console.warn(`[whose-song] server error ${errCode}: ${message}`);
         if (errCode === 'code_taken') {
           openLobby(randomLobbyCode(), true);
           return;
@@ -47,7 +69,11 @@ export function LobbyScreen({ code, create, profile }: Props) {
         toast(message, fatal ? 'error' : 'warning');
         if (fatal) navigate('./');
       },
-      onStatus: setConn,
+      onStatus: (status) => {
+        if (status !== 'open') console.info(`[whose-song] connection ${status}`);
+        else infoSent.current = false;
+        setConn(status);
+      },
     });
     clientRef.current = client;
     return () => client.stop();
@@ -61,35 +87,60 @@ export function LobbyScreen({ code, create, profile }: Props) {
     const client = clientRef.current;
     if (!client || uploading.current) return;
     uploading.current = true;
+    const run = ++runRef.current;
+    let failed = false;
+    // Progress callbacks of still-running requests must be ignored once this run failed.
+    const alive = () => run === runRef.current && !failed;
     setLibError(null);
+    let last = 0;
+    let lastLoaded = 0;
+    let lastTotal = 0;
     try {
       let lib = cachedLibrary?.userId === profile.id ? cachedLibrary.lib : null;
       if (!lib) {
-        let last = 0;
-        client.send({ t: 'lib_progress', loaded: 0, total: 0 });
-        lib = await fetchLibrary(profile, (loaded, total) => {
-          const now = Date.now();
-          if (now - last > 400) {
-            last = now;
-            client.send({ t: 'lib_progress', loaded, total });
-          }
+        client.send({ t: 'lib_progress', loaded: 0, total: 0, stage: 'Starting' });
+        setRateLimitListener((seconds) => {
+          if (!alive()) return;
+          clientLog('warn', 'spotify rate limit', { waitS: seconds, loaded: lastLoaded, total: lastTotal });
+          client.send({ t: 'lib_progress', loaded: lastLoaded, total: lastTotal, stage: `Spotify rate limit – waiting ${seconds} s` });
         });
+        lib = await fetchLibrary(
+          profile,
+          (loaded, total, stage) => {
+            if (!alive()) return;
+            lastLoaded = loaded;
+            lastTotal = total;
+            const now = Date.now();
+            if (now - last > 400) {
+              last = now;
+              client.send({ t: 'lib_progress', loaded, total, stage });
+            }
+          },
+          clientLog,
+        );
         cachedLibrary = { userId: profile.id, lib };
+        if (lib.skipped > 0) toast(`About ${lib.skipped} of your songs could not be loaded from Spotify (skipped).`, 'warning');
       }
       const epoch = client.epoch;
       if (!client.isOpen) return;
-      client.send({ t: 'lib_begin', sources: lib.sources, total: lib.tracks.length });
+      client.send({ t: 'lib_begin', sources: lib.sources, total: lib.tracks.length, skipped: lib.skipped });
       for (let i = 0; i < lib.tracks.length; i += CHUNK) {
-        if (client.epoch !== epoch) return; // reconnected mid-upload: the effect will retry
+        if (client.epoch !== epoch) {
+          clientLog('warn', 'upload interrupted by reconnect', { sent: i, total: lib.tracks.length });
+          return; // reconnected mid-upload: the effect will retry
+        }
         client.send({ t: 'lib_chunk', tracks: lib.tracks.slice(i, i + CHUNK) });
       }
       client.send({ t: 'lib_end' });
     } catch (err) {
+      failed = true;
       const message = (err as Error).message || 'Could not load your Spotify library';
+      clientLog('error', 'library load failed', { error: message, loaded: lastLoaded, total: lastTotal });
       setLibError(message);
       client.send({ t: 'lib_error', message });
       toast(`Library: ${message}`, 'error');
     } finally {
+      setRateLimitListener(null);
       uploading.current = false;
     }
   }, [profile]);
@@ -99,6 +150,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
   }, [conn, me?.library, libError, syncLibrary]);
 
   const retryLibrary = () => {
+    clientLog('info', 'library retry clicked');
     cachedLibrary = null;
     setLibError(null);
     void syncLibrary();
