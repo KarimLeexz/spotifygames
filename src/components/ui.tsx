@@ -115,7 +115,7 @@ export function Avatar({
   const [broken, setBroken] = useState(false);
   const initials = name
     .split(/\s+/)
-    .map((w) => w[0])
+    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? '')
     .join('')
     .slice(0, 2)
     .toUpperCase();
