@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { SETTINGS_LIMITS, type ClientMsg, type LobbyView, type PublicPlayer, type Settings, type TrackInfo } from '../../shared/protocol';
+import { spotify } from '../spotify/api';
 import { Avatar, IconCheck, IconDisc, IconHeart, IconList, IconMusic, IconX } from './ui';
 
 interface PanelProps {
@@ -45,13 +46,11 @@ export function SourceList({ sources }: { sources: string[] }) {
   const albums = sources.filter((s) => s.startsWith('Album · ')).map((s) => s.slice(8));
   const playlists = sources.filter((s) => s.startsWith('Playlist · ')).map((s) => s.slice(11));
   return (
-    <div class="flex flex-col gap-1">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       {liked && (
-        <div>
-          <span class="badge badge-soft badge-sm badge-secondary">
-            <IconHeart class="size-3" /> Liked Songs
-          </span>
-        </div>
+        <span class="badge badge-soft badge-sm badge-secondary">
+          <IconHeart class="size-3" /> Liked Songs
+        </span>
       )}
       <PillGroup label={albums.length > 1 ? 'Albums' : 'Album'} icon={<IconDisc class="size-3.5" />} items={albums} color="badge-accent" />
       <PillGroup
@@ -222,32 +221,64 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
 
 // ───────────────────────────── track card ─────────────────────────────
 
+const coverCache = new Map<string, Promise<string | undefined>>();
+
+/** Cover URL of a track; looks it up on Spotify when the owner's library didn't include one. */
+function useCover(track: TrackInfo): string | undefined {
+  const [url, setUrl] = useState(track.image);
+  useEffect(() => {
+    setUrl(track.image);
+    if (track.image) return;
+    let alive = true;
+    let p = coverCache.get(track.id);
+    if (!p) {
+      p = spotify<{ album?: { images?: { url: string; width?: number | null }[] } }>(`/tracks/${encodeURIComponent(track.id)}`)
+        .then((t) => {
+          const imgs = [...(t.album?.images ?? [])].sort((a, b) => (a.width ?? 0) - (b.width ?? 0));
+          return (imgs.find((i) => (i.width ?? 0) >= 160) ?? imgs[imgs.length - 1])?.url;
+        })
+        .catch(() => undefined);
+      coverCache.set(track.id, p);
+    }
+    void p.then((u) => alive && u && setUrl(u));
+    return () => {
+      alive = false;
+    };
+  }, [track.id, track.image]);
+  return url;
+}
+
 function Cover({ track, size }: { track: TrackInfo; size: string }) {
-  return track.image ? (
+  const src = useCover(track);
+  return src ? (
     <div class="relative shrink-0">
       {/* blurred copy of the cover as a soft glow behind it */}
-      <img src={track.image} alt="" aria-hidden="true" class={`absolute inset-0 ${size} scale-110 rounded-box object-cover opacity-50 blur-2xl`} />
-      <img src={track.image} alt={`Cover of ${track.album}`} class={`relative ${size} rounded-box object-cover shadow-xl`} />
+      <img src={src} alt="" aria-hidden="true" class={`absolute inset-0 ${size} scale-110 rounded-box object-cover opacity-50 blur-xl`} />
+      <img src={src} alt={`Cover of ${track.album}`} class={`relative ${size} rounded-box object-cover shadow-lg`} />
     </div>
   ) : (
     <div class={`flex ${size} shrink-0 items-center justify-center rounded-box bg-base-300`}>
-      <IconMusic class="size-10 opacity-40" />
+      <IconMusic class="size-8 opacity-40" />
     </div>
   );
 }
 
-function TrackCard({ track, children }: { track: TrackInfo; children?: ComponentChildren }) {
+/** Compact song header: cover, round label, title, artists · album, and an optional element on the right. */
+function TrackCard({ track, label, aside }: { track: TrackInfo; label: string; aside?: ComponentChildren }) {
   return (
-    <div class="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
-      <Cover track={track} size="size-32 sm:size-40" />
+    <div class="flex items-center gap-4">
+      <Cover track={track} size="size-20 sm:size-24" />
       <div class="min-w-0 flex-1">
-        <div class="line-clamp-2 text-2xl font-bold sm:text-3xl" title={track.name}>
+        <div class="text-xs font-medium tracking-wide text-base-content/50 uppercase">{label}</div>
+        <div class="line-clamp-2 text-xl font-bold sm:text-2xl" title={track.name}>
           {track.name}
         </div>
-        <div class="mt-1 truncate text-lg text-base-content/70">{track.artists.join(', ')}</div>
-        <div class="truncate text-sm text-base-content/50">{track.album}</div>
-        {children}
+        <div class="truncate text-sm text-base-content/70">
+          {track.artists.join(', ')}
+          <span class="text-base-content/40"> · {track.album}</span>
+        </div>
       </div>
+      {aside}
     </div>
   );
 }
@@ -325,13 +356,8 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
 
   return (
     <div class="card card-border bg-base-100">
-      <div class="card-body gap-6">
-        <div class="flex items-center justify-between gap-2">
-          <span class="badge badge-soft">{roundLabel(view, r.number)}</span>
-          <Timer left={left} total={total} />
-        </div>
-
-        <TrackCard track={r.track} />
+      <div class="card-body gap-5">
+        <TrackCard track={r.track} label={roundLabel(view, r.number)} aside={<Timer left={left} total={total} />} />
 
         <div>
           <h3 class="text-lg font-semibold">Who has this song saved?</h3>
@@ -399,54 +425,38 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
   const rev = r.reveal!;
   const owners = new Set(rev.owners.map((o) => o.id));
   const meWaiting = r.waitingFor.includes(view.you);
-  const me = view.players.find((p) => p.id === view.you);
-  const myPicks = rev.votes[view.you] ?? [];
-  const myHits = myPicks.filter((id) => owners.has(id)).length;
+  const myDelta = rev.deltas[view.you] ?? 0;
   const voters = view.players
     .map((p) => ({ p, picks: rev.votes[p.id] ?? [], delta: rev.deltas[p.id] ?? 0 }))
     .sort((a, b) => b.delta - a.delta || b.p.score - a.p.score);
 
   return (
     <div class="card card-border bg-base-100">
-      <div class="card-body gap-6">
-        <span class="badge badge-soft self-start">{roundLabel(view, r.number)} · Results</span>
-        <TrackCard track={r.track} />
-
-        <div class="stats stats-vertical bg-base-200 sm:stats-horizontal">
-          <div class="stat">
-            <div class="stat-title">Your points</div>
-            <div class={`stat-value ${(rev.deltas[view.you] ?? 0) > 0 ? 'text-success' : (rev.deltas[view.you] ?? 0) < 0 ? 'text-error' : ''}`}>
-              {(rev.deltas[view.you] ?? 0) > 0 ? '+' : ''}
-              {rev.deltas[view.you] ?? 0}
+      <div class="card-body gap-4">
+        <TrackCard
+          track={r.track}
+          label={`${roundLabel(view, r.number)} · Results`}
+          aside={
+            <div class="flex flex-col items-end gap-0.5">
+              <span class="text-xs text-base-content/50">You</span>
+              <span class={`font-mono text-2xl font-bold ${myDelta > 0 ? 'text-success' : myDelta < 0 ? 'text-error' : 'text-base-content/50'}`}>
+                {myDelta > 0 ? `+${myDelta}` : myDelta}
+              </span>
             </div>
-            <div class="stat-desc">{myPicks.length ? `${myHits} of ${myPicks.length} picks right` : 'You did not vote'}</div>
-          </div>
-          <div class="stat">
-            <div class="stat-title">Found owners</div>
-            <div class="stat-value">
-              {myHits}
-              <span class="text-base-content/40">/{rev.owners.length}</span>
-            </div>
-            <div class="stat-desc">people had this song</div>
-          </div>
-          <div class="stat">
-            <div class="stat-title">Your score</div>
-            <div class="stat-value">{me?.score ?? 0}</div>
-            <div class="stat-desc">{view.settings.mode === 'score' ? `first to ${view.settings.targetScore}` : `after ${r.number} of ${view.settings.rounds}`}</div>
-          </div>
-        </div>
+          }
+        />
 
         <div>
-          <h3 class="mb-2 text-lg font-semibold">Saved by</h3>
+          <h3 class="mb-1.5 text-sm font-semibold text-base-content/70">Saved by</h3>
           {rev.owners.length ? (
             <ul class="list rounded-box bg-base-200">
               {rev.owners.map((o) => {
                 const p = view.players.find((x) => x.id === o.id);
                 return (
-                  <li key={o.id} class="list-row items-start">
-                    <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-10" />
-                    <div class="flex min-w-0 flex-col gap-1.5">
-                      <div class="font-semibold">{playerName(view, o.id)}</div>
+                  <li key={o.id} class="list-row items-center gap-3 px-3 py-2">
+                    <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-7" />
+                    <div class="list-col-grow flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+                      <span class="font-semibold">{playerName(view, o.id)}</span>
                       <SourceList sources={o.sources} />
                     </div>
                   </li>
@@ -459,7 +469,7 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
         </div>
 
         <div class="overflow-x-auto">
-          <table class="table table-zebra">
+          <table class="table table-zebra table-sm">
             <thead>
               <tr>
                 <th>Player</th>
