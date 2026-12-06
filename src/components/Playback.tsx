@@ -78,15 +78,17 @@ export function PlaybackCard({ playback, currentTrackId }: { playback: Playback;
   const { devices, deviceId, loading, setDeviceId, refresh, play } = playback;
   const missing = deviceId && deviceId !== OFF && !devices.some((d) => d.id === deviceId);
   return (
-    <div class="card bg-base-100 shadow-sm">
-      <div class="card-body gap-3 p-4">
+    <div class="card card-border bg-base-100">
+      <div class="card-body gap-2 p-4">
         <div class="flex items-center justify-between">
-          <h3 class="font-semibold">Playback device</h3>
-          <button class="btn btn-ghost btn-xs" onClick={() => void refresh()} disabled={loading} title="Refresh devices">
-            {loading ? <span class="loading loading-spinner loading-xs" /> : <IconRefresh class="size-4" />}
-          </button>
+          <h3 class="card-title text-base">Playback device</h3>
+          <div class="tooltip tooltip-left" data-tip="Refresh devices">
+            <button class="btn btn-ghost btn-xs btn-circle" onClick={() => void refresh()} disabled={loading} aria-label="Refresh devices">
+              {loading ? <span class="loading loading-spinner loading-xs" /> : <IconRefresh class="size-4" />}
+            </button>
+          </div>
         </div>
-        <select class="select select-sm w-full" value={missing ? '' : deviceId} onChange={(e) => setDeviceId(e.currentTarget.value)}>
+        <select class="select w-full" value={missing ? '' : deviceId} onChange={(e) => setDeviceId(e.currentTarget.value)}>
           <option value="" disabled>
             {devices.length ? 'Choose a device…' : 'No devices found'}
           </option>
@@ -104,7 +106,7 @@ export function PlaybackCard({ playback, currentTrackId }: { playback: Playback;
         )}
         {missing && <p class="text-xs text-warning">Your saved device is offline. Open Spotify there and refresh.</p>}
         {currentTrackId && deviceId && deviceId !== OFF && (
-          <button class="btn btn-sm btn-outline" onClick={() => void play(currentTrackId)}>
+          <button class="btn btn-sm btn-soft" onClick={() => void play(currentTrackId)}>
             <IconPlay class="size-3.5" /> Restart song
           </button>
         )}

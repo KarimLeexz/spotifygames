@@ -181,31 +181,30 @@ export function LobbyScreen({ code, create, profile }: Props) {
 
   if (!view) {
     return (
-      <div class="flex flex-col items-center gap-3 py-24 text-base-content/70">
-        <span class="loading loading-spinner loading-lg text-primary" />
-        <span>{conn === 'reconnecting' ? 'Reconnecting…' : 'Joining lobby…'}</span>
+      <div class="flex flex-col gap-4" aria-busy="true">
+        <div class="skeleton h-20 w-full" />
+        <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+          <div class="skeleton h-96" />
+          <div class="skeleton h-64" />
+        </div>
+        <p class="flex items-center justify-center gap-2 text-sm text-base-content/60">
+          <span class="loading loading-dots loading-sm" />
+          {conn === 'reconnecting' ? 'Reconnecting…' : 'Joining lobby…'}
+        </p>
       </div>
     );
   }
 
+  const phaseLabel =
+    view.phase === 'lobby'
+      ? 'Waiting room'
+      : view.phase === 'finished'
+        ? 'Game over'
+        : `Round ${view.round?.number ?? view.roundsPlayed}${view.settings.mode === 'rounds' ? ` / ${view.settings.rounds}` : ''}`;
+
   return (
     <div class="flex flex-col gap-4">
-      <div class="flex flex-wrap items-center gap-3">
-        <div class="flex items-center gap-2">
-          <span class="text-sm text-base-content/60">Lobby</span>
-          <span class="font-mono text-2xl font-bold tracking-widest">{code}</span>
-          <CopyButton text={inviteUrl} label="Invite link" class="btn btn-sm btn-ghost" />
-        </div>
-        <div class="flex-1" />
-        {conn !== 'open' && (
-          <span class="badge badge-warning gap-1">
-            <span class="loading loading-spinner loading-xs" /> Reconnecting
-          </span>
-        )}
-        <button class="btn btn-sm btn-ghost" onClick={leave}>
-          Leave
-        </button>
-      </div>
+      <LobbyHeader code={code} inviteUrl={inviteUrl} phaseLabel={phaseLabel} connected={conn === 'open'} onLeave={leave} />
 
       <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section class="min-w-0">{panel}</section>
@@ -224,6 +223,54 @@ export function LobbyScreen({ code, create, profile }: Props) {
             </div>
           )}
         </aside>
+      </div>
+    </div>
+  );
+}
+
+export function LobbyHeader({
+  code,
+  inviteUrl,
+  phaseLabel,
+  connected,
+  onLeave,
+}: {
+  code: string;
+  inviteUrl: string;
+  phaseLabel: string;
+  connected: boolean;
+  onLeave: () => void;
+}) {
+  return (
+    <div class="card card-border bg-base-100">
+      <div class="card-body flex-col gap-3 py-4 sm:flex-row sm:flex-wrap sm:items-center">
+        <div class="flex items-center gap-3">
+          <span class="text-xs font-semibold tracking-wider text-base-content/60 uppercase">Lobby</span>
+          <div class="flex gap-1" aria-label={`Lobby code ${code}`}>
+            {code.split('').map((c, i) => (
+              <kbd key={i} class="kbd kbd-lg font-mono">
+                {c}
+              </kbd>
+            ))}
+          </div>
+          <CopyButton text={inviteUrl} label="Copy invite link" class="btn btn-sm btn-soft" />
+        </div>
+        <div class="hidden flex-1 sm:block" />
+        <div class="flex items-center gap-2">
+          <span class="badge badge-soft">{phaseLabel}</span>
+          {connected ? (
+            <span class="tooltip tooltip-bottom" data-tip="Connected">
+              <span class="status status-success" />
+            </span>
+          ) : (
+            <span class="badge badge-warning badge-soft">
+              <span class="loading loading-spinner loading-xs" /> Reconnecting
+            </span>
+          )}
+          <button class="btn btn-sm btn-ghost" onClick={onLeave}>
+            Leave
+          </button>
+        </div>
       </div>
     </div>
   );

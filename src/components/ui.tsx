@@ -1,6 +1,6 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
-import { useCallback, useContext, useEffect, useState } from 'preact/hooks';
+import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks';
 
 // ───────────────────────────── icons ─────────────────────────────
 
@@ -56,36 +56,62 @@ export const IconSettings = svg(
   </>,
 );
 export const IconPlay = svg('M6 3l14 9-14 9V3Z');
+export const IconHeart = svg('M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z');
+export const IconDisc = svg(
+  <>
+    <circle cx="12" cy="12" r="10" />
+    <circle cx="12" cy="12" r="2" />
+  </>,
+);
+export const IconList = svg('M3 6h13M3 12h13M3 18h9M19 15v6M16 18h6');
 export const IconExternal = svg('M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
 
 // ───────────────────────────── theme ─────────────────────────────
 
+const THEMES = { dark: 'sunset', light: 'cupcake' } as const;
+
 export function ThemeToggle() {
-  const [theme, setTheme] = useState(() => document.documentElement.getAttribute('data-theme') ?? 'dark');
+  const [mode, setMode] = useState<'dark' | 'light'>(() =>
+    document.documentElement.getAttribute('data-theme') === THEMES.light ? 'light' : 'dark',
+  );
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
+    document.documentElement.setAttribute('data-theme', THEMES[mode]);
     try {
-      localStorage.setItem('sg.theme', theme);
+      localStorage.setItem('sg.theme', mode);
     } catch {
       /* ignore */
     }
-  }, [theme]);
-  const dark = theme === 'dark';
+  }, [mode]);
   return (
-    <button
-      class="btn btn-ghost btn-circle"
-      onClick={() => setTheme(dark ? 'light' : 'dark')}
-      title={dark ? 'Switch to light mode' : 'Switch to dark mode'}
-      aria-label="Toggle theme"
-    >
-      {dark ? <IconSun /> : <IconMoon />}
-    </button>
+    <label class="btn btn-ghost btn-circle swap swap-rotate" title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+      <input
+        type="checkbox"
+        aria-label="Light mode"
+        checked={mode === 'light'}
+        onChange={(e) => setMode(e.currentTarget.checked ? 'light' : 'dark')}
+      />
+      <IconSun class="swap-on size-5" />
+      <IconMoon class="swap-off size-5" />
+    </label>
   );
 }
 
 // ───────────────────────────── avatar ─────────────────────────────
 
-export function Avatar({ name, src, size = 'size-9', dim }: { name: string; src?: string; size?: string; dim?: boolean }) {
+export function Avatar({
+  name,
+  src,
+  size = 'size-9',
+  dim,
+  online,
+}: {
+  name: string;
+  src?: string;
+  size?: string;
+  dim?: boolean;
+  /** Shows a green/grey presence dot. */
+  online?: boolean;
+}) {
   const [broken, setBroken] = useState(false);
   const initials = name
     .split(/\s+/)
@@ -94,7 +120,9 @@ export function Avatar({ name, src, size = 'size-9', dim }: { name: string; src?
     .slice(0, 2)
     .toUpperCase();
   return (
-    <div class={`avatar ${src && !broken ? '' : 'avatar-placeholder'} ${dim ? 'opacity-40' : ''}`}>
+    <div
+      class={`avatar ${src && !broken ? '' : 'avatar-placeholder'} ${online === true ? 'avatar-online' : online === false ? 'avatar-offline' : ''} ${dim ? 'opacity-40' : ''}`}
+    >
       <div class={`${size} rounded-full bg-neutral text-neutral-content`}>
         {src && !broken ? (
           <img src={src} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />
@@ -146,6 +174,58 @@ export function ToastProvider({ children }: { children: ComponentChildren }) {
       </div>
     </ToastCtx.Provider>
   );
+}
+
+// ───────────────────────────── confirm modal ─────────────────────────────
+
+interface ConfirmOptions {
+  title: string;
+  text?: string;
+  confirmLabel?: string;
+  danger?: boolean;
+}
+
+/** DaisyUI modal replacement for window.confirm(). Render `dialog` somewhere in the component. */
+export function useConfirm(): [JSX.Element, (opts: ConfirmOptions) => Promise<boolean>] {
+  const [opts, setOpts] = useState<ConfirmOptions | null>(null);
+  const ref = useRef<HTMLDialogElement>(null);
+  const resolver = useRef<((v: boolean) => void) | null>(null);
+
+  const close = (value: boolean) => {
+    resolver.current?.(value);
+    resolver.current = null;
+    ref.current?.close();
+  };
+
+  const ask = useCallback((o: ConfirmOptions) => {
+    setOpts(o);
+    // showModal after render so the dialog has its content
+    setTimeout(() => ref.current?.showModal(), 0);
+    return new Promise<boolean>((resolve) => {
+      resolver.current = resolve;
+    });
+  }, []);
+
+  const dialog = (
+    <dialog ref={ref} class="modal" onClose={() => close(false)}>
+      <div class="modal-box">
+        <h3 class="text-lg font-bold">{opts?.title}</h3>
+        {opts?.text && <p class="py-3 text-base-content/70">{opts.text}</p>}
+        <div class="modal-action">
+          <button class="btn btn-ghost" onClick={() => close(false)}>
+            Cancel
+          </button>
+          <button class={`btn ${opts?.danger ? 'btn-error' : 'btn-primary'}`} onClick={() => close(true)}>
+            {opts?.confirmLabel ?? 'OK'}
+          </button>
+        </div>
+      </div>
+      <form method="dialog" class="modal-backdrop">
+        <button aria-label="Close">close</button>
+      </form>
+    </dialog>
+  );
+  return [dialog, ask];
 }
 
 // ───────────────────────────── misc ─────────────────────────────
