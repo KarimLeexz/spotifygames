@@ -1,0 +1,136 @@
+import { DurableObject } from 'cloudflare:workers';
+import { BUILT_IN_APPS } from '../../shared/config';
+import type { AccessStatus, AdminEntry } from '../../shared/protocol';
+
+interface Entry {
+  id: string;
+  /** Secret token kept by the requesting browser to poll its status. */
+  token?: string;
+  name: string;
+  /** Only stored while pending; deleted once the admin registered the user. */
+  email?: string;
+  clientId: string;
+  status: 'pending' | 'active';
+  createdAt: number;
+}
+
+const MAX_PENDING = 50;
+
+function randomHex(bytes: number): string {
+  const a = new Uint8Array(bytes);
+  crypto.getRandomValues(a);
+  return [...a].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+const appIndexOf = (clientId: string) => BUILT_IN_APPS.findIndex((a) => a.clientId === clientId);
+
+/** Singleton durable object that tracks which friend is (to be) registered on which built-in app. */
+export class Registry extends DurableObject<Env> {
+  private async load(): Promise<Entry[]> {
+    return (await this.ctx.storage.get<Entry[]>('entries')) ?? [];
+  }
+
+  private async save(entries: Entry[]) {
+    await this.ctx.storage.put('entries', entries);
+  }
+
+  private freeApp(entries: Entry[]): string | undefined {
+    for (const app of BUILT_IN_APPS) {
+      const used = entries.filter((e) => e.clientId === app.clientId).length;
+      if (used < app.capacity) return app.clientId;
+    }
+    return undefined;
+  }
+
+  private toStatus(e: Entry | undefined): AccessStatus {
+    if (!e) return { status: 'unknown' };
+    return { status: e.status, appIndex: appIndexOf(e.clientId), clientId: e.clientId, name: e.name };
+  }
+
+  async request(name: string, email: string): Promise<{ token: string; status: AccessStatus } | { error: string }> {
+    const entries = await this.load();
+    const existing = entries.find((e) => e.status === 'pending' && e.email?.toLowerCase() === email.toLowerCase());
+    if (existing?.token) return { token: existing.token, status: this.toStatus(existing) };
+
+    if (entries.filter((e) => e.status === 'pending').length >= MAX_PENDING) {
+      return { error: 'Too many pending requests. Ask the admin to process them first.' };
+    }
+    const clientId = this.freeApp(entries);
+    if (!clientId) return { error: 'All app slots are full. Use your own Spotify app instead.' };
+
+    const entry: Entry = {
+      id: randomHex(8),
+      token: randomHex(24),
+      name,
+      email,
+      clientId,
+      status: 'pending',
+      createdAt: Date.now(),
+    };
+    entries.push(entry);
+    await this.save(entries);
+    return { token: entry.token!, status: this.toStatus(entry) };
+  }
+
+  async status(token: string): Promise<AccessStatus> {
+    const entries = await this.load();
+    return this.toStatus(entries.find((e) => e.token === token));
+  }
+
+  async list(): Promise<{ entries: AdminEntry[]; apps: { clientId: string; label: string; capacity: number; used: number }[] }> {
+    const entries = await this.load();
+    return {
+      entries: entries.map((e) => ({
+        id: e.id,
+        name: e.name,
+        email: e.email,
+        appIndex: appIndexOf(e.clientId),
+        status: e.status,
+        createdAt: e.createdAt,
+      })),
+      apps: BUILT_IN_APPS.map((a) => ({
+        ...a,
+        used: entries.filter((e) => e.clientId === a.clientId).length,
+      })),
+    };
+  }
+
+  /** Admin registered the user in the Spotify dashboard: activate and forget the e-mail address. */
+  async markDone(id: string): Promise<boolean> {
+    const entries = await this.load();
+    const e = entries.find((x) => x.id === id);
+    if (!e) return false;
+    e.status = 'active';
+    delete e.email;
+    await this.save(entries);
+    return true;
+  }
+
+  async remove(id: string): Promise<boolean> {
+    const entries = await this.load();
+    const next = entries.filter((x) => x.id !== id);
+    if (next.length === entries.length) return false;
+    await this.save(next);
+    return true;
+  }
+
+  /** Records a user that is already registered on an app (e.g. added before this page existed). */
+  async add(name: string, appIndex: number): Promise<boolean> {
+    const app = BUILT_IN_APPS[appIndex];
+    if (!app) return false;
+    const entries = await this.load();
+    entries.push({ id: randomHex(8), name, clientId: app.clientId, status: 'active', createdAt: Date.now() });
+    await this.save(entries);
+    return true;
+  }
+
+  async move(id: string, appIndex: number): Promise<boolean> {
+    const app = BUILT_IN_APPS[appIndex];
+    const entries = await this.load();
+    const e = entries.find((x) => x.id === id);
+    if (!app || !e) return false;
+    e.clientId = app.clientId;
+    await this.save(entries);
+    return true;
+  }
+}
