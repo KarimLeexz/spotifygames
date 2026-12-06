@@ -25,7 +25,8 @@ interface Props {
 
 export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
   const [choice, setChoice] = useState<AppChoice>(getAppChoice);
-  const [showSetup, setShowSetup] = useState(false);
+  // Not registered on the chosen app: open the access request form right away.
+  const [showSetup, setShowSetup] = useState(session.status === 'notRegistered');
   const [code, setCode] = useState(joinCode ?? '');
   const [connecting, setConnecting] = useState(false);
   const access = useAccessRequest((c) => {
@@ -102,17 +103,17 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
               <h2 class="card-title">1. Connect Spotify</h2>
               {session.status === 'notRegistered' && (
                 <div role="alert" class="alert alert-warning alert-soft flex-col items-start">
-                  <span>{session.error}</span>
-                  <div class="flex flex-wrap gap-2">
-                    {choice.kind === 'builtin' && nextBuiltIn(choice.clientId) && (
-                      <button class="btn btn-sm" onClick={tryNextApp}>
-                        Try next app
-                      </button>
-                    )}
-                    <button class="btn btn-sm" onClick={() => setShowSetup(true)}>
-                      Request access / own app
+                  <span>
+                    Your Spotify account isn't registered for <b>{appLabel(choice)}</b> yet.{' '}
+                    {choice.kind === 'builtin' && nextBuiltIn(choice.clientId)
+                      ? 'If the admin added you to another app, try the next one. Otherwise request access below.'
+                      : 'Request access below or use your own Spotify app.'}
+                  </span>
+                  {choice.kind === 'builtin' && nextBuiltIn(choice.clientId) && (
+                    <button class="btn btn-sm" onClick={tryNextApp}>
+                      Try next app
                     </button>
-                  </div>
+                  )}
                 </div>
               )}
               {session.status === 'loggedOut' && session.error && (
@@ -139,7 +140,15 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
               <IconSettings class="size-4" /> {showSetup ? 'Hide' : 'Change'}
             </button>
           </div>
-          {showSetup && <AppSetup choice={choice} onChoice={changeChoice} access={access} />}
+          {showSetup && (
+            <AppSetup
+              key={session.status}
+              choice={choice}
+              onChoice={changeChoice}
+              access={access}
+              initialTab={session.status === 'notRegistered' && choice.kind === 'builtin' ? 'request' : undefined}
+            />
+          )}
         </div>
       </div>
 
@@ -235,8 +244,20 @@ function useAccessRequest(onActive: (c: AppChoice) => void): AccessState {
 
 // ───────────────────────────── app setup ─────────────────────────────
 
-function AppSetup({ choice, onChoice, access }: { choice: AppChoice; onChoice: (c: AppChoice) => void; access: AccessState }) {
-  const [tab, setTab] = useState<'registered' | 'request' | 'own'>(choice.kind === 'custom' ? 'own' : 'registered');
+type SetupTab = 'registered' | 'request' | 'own';
+
+function AppSetup({
+  choice,
+  onChoice,
+  access,
+  initialTab,
+}: {
+  choice: AppChoice;
+  onChoice: (c: AppChoice) => void;
+  access: AccessState;
+  initialTab?: SetupTab;
+}) {
+  const [tab, setTab] = useState<SetupTab>(initialTab ?? (choice.kind === 'custom' ? 'own' : 'registered'));
   return (
     <div class="rounded-box border border-base-300 p-3">
       <div role="tablist" class="tabs tabs-box tabs-sm mb-3">

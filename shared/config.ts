@@ -18,8 +18,8 @@ export interface BuiltInApp {
 
 export const BUILT_IN_APPS: BuiltInApp[] = [
   { clientId: '9b7f9ac26d864fc085f478a51b87acef', label: 'App 1', capacity: 5 },
-  // { clientId: '...', label: 'App 2', capacity: 5 },
-  // { clientId: '...', label: 'App 3', capacity: 5 },
+  { clientId: '8fd6675c2d2e46d3b588ffe7f810a47e', label: 'App 2', capacity: 5 },
+  { clientId: '9218211d38a6465ea8206adb01e0bb6d', label: 'App 3', capacity: 5 },
   // { clientId: '...', label: 'App 4', capacity: 5 },
   // { clientId: '...', label: 'App 5', capacity: 5 },
 ];
