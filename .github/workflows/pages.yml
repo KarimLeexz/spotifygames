@@ -27,7 +27,7 @@ jobs:
           git checkout --detach FETCH_HEAD
       - uses: actions/setup-node@v5
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
       - run: npm ci
       - run: npm test
