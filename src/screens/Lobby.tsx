@@ -1,0 +1,178 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { LobbyView } from '../../shared/protocol';
+import { navigate, openLobby } from '../app';
+import { PlayerList } from '../components/PlayerList';
+import { PlaybackCard, usePlayback } from '../components/Playback';
+import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
+import { CopyButton, useToast } from '../components/ui';
+import { APP_URL } from '../env';
+import { LobbyClient, randomLobbyCode, type ConnStatus } from '../net/lobbyClient';
+import { fetchLibrary, type Library, type Profile } from '../spotify/library';
+import { playerIdentity } from '../storage';
+
+let cachedLibrary: { userId: string; lib: Library } | null = null;
+const CHUNK = 400;
+
+interface Props {
+  code: string;
+  create: boolean;
+  profile: Profile;
+}
+
+export function LobbyScreen({ code, create, profile }: Props) {
+  const toast = useToast();
+  const [view, setView] = useState<LobbyView | null>(null);
+  const [conn, setConn] = useState<ConnStatus>('connecting');
+  const [libError, setLibError] = useState<string | null>(null);
+  const [clockOffset, setClockOffset] = useState(0);
+  const clientRef = useRef<LobbyClient | null>(null);
+  const uploading = useRef(false);
+  const playback = usePlayback();
+  const playbackRef = useRef(playback);
+  playbackRef.current = playback;
+
+  // ── connection ──
+  useEffect(() => {
+    const client = new LobbyClient(code, playerIdentity(), { name: profile.name, avatar: profile.avatar }, create, {
+      onState: (s) => {
+        setClockOffset(s.serverNow - Date.now());
+        setView(s);
+      },
+      onPlay: (_round, trackId) => void playbackRef.current.play(trackId),
+      onError: (errCode, message, fatal) => {
+        if (errCode === 'code_taken') {
+          openLobby(randomLobbyCode(), true);
+          return;
+        }
+        toast(message, fatal ? 'error' : 'warning');
+        if (fatal) navigate('./');
+      },
+      onStatus: setConn,
+    });
+    clientRef.current = client;
+    return () => client.stop();
+  }, [code]);
+
+  const send = useCallback<LobbyClient['send']>((msg) => clientRef.current?.send(msg) ?? false, []);
+  const me = view?.players.find((p) => p.id === view.you);
+
+  // ── library upload ──
+  const syncLibrary = useCallback(async () => {
+    const client = clientRef.current;
+    if (!client || uploading.current) return;
+    uploading.current = true;
+    setLibError(null);
+    try {
+      let lib = cachedLibrary?.userId === profile.id ? cachedLibrary.lib : null;
+      if (!lib) {
+        let last = 0;
+        client.send({ t: 'lib_progress', loaded: 0, total: 0 });
+        lib = await fetchLibrary(profile, (loaded, total) => {
+          const now = Date.now();
+          if (now - last > 400) {
+            last = now;
+            client.send({ t: 'lib_progress', loaded, total });
+          }
+        });
+        cachedLibrary = { userId: profile.id, lib };
+      }
+      const epoch = client.epoch;
+      if (!client.isOpen) return;
+      client.send({ t: 'lib_begin', sources: lib.sources, total: lib.tracks.length });
+      for (let i = 0; i < lib.tracks.length; i += CHUNK) {
+        if (client.epoch !== epoch) return; // reconnected mid-upload: the effect will retry
+        client.send({ t: 'lib_chunk', tracks: lib.tracks.slice(i, i + CHUNK) });
+      }
+      client.send({ t: 'lib_end' });
+    } catch (err) {
+      const message = (err as Error).message || 'Could not load your Spotify library';
+      setLibError(message);
+      client.send({ t: 'lib_error', message });
+      toast(`Library: ${message}`, 'error');
+    } finally {
+      uploading.current = false;
+    }
+  }, [profile]);
+
+  useEffect(() => {
+    if (conn === 'open' && me?.library === 'none' && !libError) void syncLibrary();
+  }, [conn, me?.library, libError, syncLibrary]);
+
+  const retryLibrary = () => {
+    cachedLibrary = null;
+    setLibError(null);
+    void syncLibrary();
+  };
+
+  // ── render ──
+  const inviteUrl = `${APP_URL}?lobby=${code}`;
+  const isHost = view?.hostId === view?.you;
+  const leave = () => {
+    send({ t: 'leave' });
+    clientRef.current?.stop();
+    navigate('./');
+  };
+
+  const panel = useMemo(() => {
+    if (!view || !me) return null;
+    switch (view.phase) {
+      case 'lobby':
+        return <LobbyPanel view={view} isHost={isHost} send={send} />;
+      case 'voting':
+        return <VotingPanel view={view} isHost={isHost} send={send} clockOffset={clockOffset} />;
+      case 'reveal':
+        return <RevealPanel view={view} isHost={isHost} send={send} />;
+      case 'finished':
+        return <FinishedPanel view={view} isHost={isHost} send={send} />;
+    }
+  }, [view, me, isHost, clockOffset]);
+
+  if (!view) {
+    return (
+      <div class="flex flex-col items-center gap-3 py-24 text-base-content/70">
+        <span class="loading loading-spinner loading-lg text-primary" />
+        <span>{conn === 'reconnecting' ? 'Reconnecting…' : 'Joining lobby…'}</span>
+      </div>
+    );
+  }
+
+  return (
+    <div class="flex flex-col gap-4">
+      <div class="flex flex-wrap items-center gap-3">
+        <div class="flex items-center gap-2">
+          <span class="text-sm text-base-content/60">Lobby</span>
+          <span class="font-mono text-2xl font-bold tracking-widest">{code}</span>
+          <CopyButton text={inviteUrl} label="Invite link" class="btn btn-sm btn-ghost" />
+        </div>
+        <div class="flex-1" />
+        {conn !== 'open' && (
+          <span class="badge badge-warning gap-1">
+            <span class="loading loading-spinner loading-xs" /> Reconnecting
+          </span>
+        )}
+        <button class="btn btn-sm btn-ghost" onClick={leave}>
+          Leave
+        </button>
+      </div>
+
+      <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section class="min-w-0">{panel}</section>
+        <aside class="flex flex-col gap-4">
+          <PlayerList view={view} isHost={isHost} send={send} />
+          <PlaybackCard
+            playback={playback}
+            currentTrackId={view.phase === 'voting' || view.phase === 'reveal' ? view.round?.track.id : undefined}
+          />
+          {(me?.library === 'error' || libError) && (
+            <div role="alert" class="alert alert-error alert-soft flex-col items-start text-sm">
+              <span>Your library could not be loaded{libError ? `: ${libError}` : '.'}</span>
+              <button class="btn btn-sm" onClick={retryLibrary}>
+                Retry
+              </button>
+            </div>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}

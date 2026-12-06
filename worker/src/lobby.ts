@@ -1,0 +1,603 @@
+import { DurableObject } from 'cloudflare:workers';
+import { MAX_PLAYERS, MAX_TRACKS_PER_PLAYER } from '../../shared/config';
+import {
+  DEFAULT_SETTINGS,
+  SETTINGS_LIMITS,
+  type ClientMsg,
+  type ErrorCode,
+  type LibraryStatus,
+  type LobbyView,
+  type Phase,
+  type Reveal,
+  type ServerMsg,
+  type Settings,
+  type TrackIn,
+} from '../../shared/protocol';
+import { buildIndex, type SongGroup, type SongIndex } from './songIndex';
+
+interface Player {
+  id: string;
+  secret: string;
+  name: string;
+  avatar?: string;
+  ws?: WebSocket;
+  connected: boolean;
+  disconnectedAt?: number;
+  joinedAt: number;
+  score: number;
+  library: LibraryStatus;
+  loaded: number;
+  total: number;
+  sources: string[];
+  tracks: TrackIn[];
+  pending?: TrackIn[];
+}
+
+interface Round {
+  number: number;
+  group: SongGroup;
+  track: TrackIn;
+  endsAt: number;
+  votes: Map<string, string[]>;
+  locked: Set<string>;
+  continued: Set<string>;
+  waitingFor: Set<string>;
+  reveal?: Reveal;
+}
+
+const HOST_GRACE_MS = 20_000;
+const EMPTY_LOBBY_TTL_MS = 30 * 60_000;
+
+const str = (v: unknown, max: number): string | undefined =>
+  typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;
+
+const cleanName = (v: unknown): string => {
+  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 32) : '';
+  return s || 'Player';
+};
+
+function shuffleIndex(n: number): number {
+  return Math.floor(Math.random() * n);
+}
+
+function validTrack(t: unknown): t is TrackIn {
+  if (!t || typeof t !== 'object') return false;
+  const x = t as Record<string, unknown>;
+  return (
+    typeof x.i === 'string' &&
+    x.i.length <= 64 &&
+    typeof x.n === 'string' &&
+    typeof x.k === 'string' &&
+    Array.isArray(x.a) &&
+    Array.isArray(x.src) &&
+    typeof x.d === 'number'
+  );
+}
+
+export class Lobby extends DurableObject<Env> {
+  private code = '';
+  private initialized = false;
+  private phase: Phase = 'lobby';
+  private settings: Settings = { ...DEFAULT_SETTINGS };
+  private hostId = '';
+  private players = new Map<string, Player>();
+  private kicked = new Set<string>();
+  private round?: Round;
+  private roundsPlayed = 0;
+  private played = new Set<string>();
+  private endReason?: string;
+  private index: SongIndex = { groups: [], playerGroups: new Map() };
+
+  private voteTimer?: ReturnType<typeof setTimeout>;
+  private hostTimer?: ReturnType<typeof setTimeout>;
+  private emptyTimer?: ReturnType<typeof setTimeout>;
+
+  async fetch(request: Request): Promise<Response> {
+    if (request.headers.get('Upgrade')?.toLowerCase() !== 'websocket') {
+      return new Response('Expected WebSocket', { status: 426 });
+    }
+    const code = new URL(request.url).pathname.split('/').pop()?.toUpperCase() ?? '';
+
+    const pair = new WebSocketPair();
+    const [client, server] = Object.values(pair);
+    server.accept();
+
+    let playerId: string | undefined;
+    server.addEventListener('message', (ev) => {
+      let msg: ClientMsg;
+      try {
+        if (typeof ev.data !== 'string') return;
+        msg = JSON.parse(ev.data) as ClientMsg;
+      } catch {
+        return;
+      }
+      try {
+        if (msg.t === 'hello') {
+          playerId = this.onHello(server, msg, code);
+        } else if (msg.t === 'ping') {
+          this.send(server, { t: 'pong' });
+        } else if (playerId && this.players.get(playerId)?.ws === server) {
+          this.handle(playerId, msg);
+        }
+      } catch (err) {
+        console.error('message handling failed', err);
+      }
+    });
+    const onGone = () => {
+      if (playerId) this.onClose(playerId, server);
+    };
+    server.addEventListener('close', onGone);
+    server.addEventListener('error', onGone);
+
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  // ───────────────────────────── connection handling ─────────────────────────────
+
+  private onHello(ws: WebSocket, msg: Extract<ClientMsg, { t: 'hello' }>, code: string): string | undefined {
+    const id = str(msg.id, 64);
+    const secret = str(msg.secret, 128);
+    if (!id || !secret) return this.fail(ws, 'invalid', 'Invalid hello');
+
+    if (this.initialized && this.players.size === 0) this.reset();
+
+    if (!this.initialized) {
+      if (!msg.create) return this.fail(ws, 'not_found', 'This lobby does not exist (anymore).');
+      this.initialized = true;
+      this.code = code;
+      this.hostId = id;
+    } else if (msg.create && !this.players.has(id)) {
+      return this.fail(ws, 'code_taken', 'Lobby code already in use');
+    }
+
+    if (this.kicked.has(id)) return this.fail(ws, 'kicked', 'You were kicked from this lobby.');
+
+    let p = this.players.get(id);
+    if (p) {
+      if (p.secret !== secret) return this.fail(ws, 'bad_secret', 'Player id already in use');
+      if (p.ws && p.ws !== ws) {
+        try {
+          p.ws.close(4000, 'Replaced by a newer connection');
+        } catch {
+          /* ignore */
+        }
+      }
+      p.ws = ws;
+      p.connected = true;
+      p.disconnectedAt = undefined;
+      if (typeof msg.avatar === 'string') p.avatar = msg.avatar.slice(0, 500);
+    } else {
+      if (this.players.size >= MAX_PLAYERS) return this.fail(ws, 'full', 'Lobby is full');
+      p = {
+        id,
+        secret,
+        name: this.uniqueName(cleanName(msg.name)),
+        avatar: typeof msg.avatar === 'string' ? msg.avatar.slice(0, 500) : undefined,
+        ws,
+        connected: true,
+        joinedAt: Date.now(),
+        score: 0,
+        library: 'none',
+        loaded: 0,
+        total: 0,
+        sources: [],
+        tracks: [],
+      };
+      this.players.set(id, p);
+    }
+
+    if (this.emptyTimer) {
+      clearTimeout(this.emptyTimer);
+      this.emptyTimer = undefined;
+    }
+    if (!this.players.has(this.hostId)) this.hostId = id;
+    this.broadcast();
+    return id;
+  }
+
+  private onClose(id: string, ws: WebSocket) {
+    const p = this.players.get(id);
+    if (!p || p.ws !== ws) return;
+    p.ws = undefined;
+    p.connected = false;
+    p.disconnectedAt = Date.now();
+    if (p.pending) {
+      // upload was interrupted; client re-uploads after reconnecting
+      p.pending = undefined;
+      p.library = p.tracks.length ? 'ready' : 'none';
+    } else if (p.library === 'loading' || p.library === 'uploading') {
+      p.library = 'none';
+    }
+
+    if (id === this.hostId) this.scheduleHostCheck();
+    this.afterMembershipChange();
+
+    if (![...this.players.values()].some((x) => x.connected)) {
+      this.emptyTimer = setTimeout(() => this.reset(), EMPTY_LOBBY_TTL_MS);
+    }
+  }
+
+  private scheduleHostCheck() {
+    if (this.hostTimer) clearTimeout(this.hostTimer);
+    this.hostTimer = setTimeout(() => {
+      this.hostTimer = undefined;
+      const host = this.players.get(this.hostId);
+      if (!host || !host.connected) {
+        this.reassignHost();
+        this.broadcast();
+      }
+    }, HOST_GRACE_MS);
+  }
+
+  private reassignHost() {
+    const candidates = [...this.players.values()].filter((p) => p.connected).sort((a, b) => a.joinedAt - b.joinedAt);
+    if (candidates[0]) this.hostId = candidates[0].id;
+    else if (!this.players.has(this.hostId)) this.hostId = [...this.players.keys()][0] ?? '';
+  }
+
+  private removePlayer(id: string) {
+    const p = this.players.get(id);
+    if (!p) return;
+    this.players.delete(id);
+    if (p.ws) {
+      try {
+        p.ws.close(1000, 'Left lobby');
+      } catch {
+        /* ignore */
+      }
+    }
+    if (p.tracks.length) this.rebuildIndex();
+    if (id === this.hostId) this.reassignHost();
+    this.afterMembershipChange();
+  }
+
+  /** Re-evaluates waiting conditions after someone left or disconnected. */
+  private afterMembershipChange() {
+    if (this.phase === 'voting') this.checkAllLocked();
+    else if (this.phase === 'reveal') this.checkContinue();
+    this.broadcast();
+  }
+
+  private reset() {
+    this.clearTimers();
+    this.initialized = false;
+    this.phase = 'lobby';
+    this.settings = { ...DEFAULT_SETTINGS };
+    this.hostId = '';
+    this.players.clear();
+    this.kicked.clear();
+    this.round = undefined;
+    this.roundsPlayed = 0;
+    this.played.clear();
+    this.endReason = undefined;
+    this.index = { groups: [], playerGroups: new Map() };
+  }
+
+  private clearTimers() {
+    for (const t of [this.voteTimer, this.hostTimer, this.emptyTimer]) if (t) clearTimeout(t);
+    this.voteTimer = this.hostTimer = this.emptyTimer = undefined;
+  }
+
+  private uniqueName(name: string, exceptId?: string): string {
+    const taken = new Set(
+      [...this.players.values()].filter((p) => p.id !== exceptId).map((p) => p.name.toLowerCase()),
+    );
+    if (!taken.has(name.toLowerCase())) return name;
+    for (let i = 2; ; i++) {
+      const candidate = `${name} ${i}`;
+      if (!taken.has(candidate.toLowerCase())) return candidate;
+    }
+  }
+
+  // ───────────────────────────── messages ─────────────────────────────
+
+  private handle(id: string, msg: ClientMsg) {
+    const p = this.players.get(id)!;
+    const isHost = id === this.hostId;
+
+    switch (msg.t) {
+      case 'rename':
+        p.name = this.uniqueName(cleanName(msg.name), id);
+        break;
+      case 'lib_progress':
+        if (p.library === 'ready' && !p.pending) return;
+        p.library = 'loading';
+        p.loaded = Math.max(0, Number(msg.loaded) || 0);
+        p.total = Math.max(0, Number(msg.total) || 0);
+        break;
+      case 'lib_error':
+        p.library = p.tracks.length ? 'ready' : 'error';
+        break;
+      case 'lib_begin':
+        p.sources = Array.isArray(msg.sources)
+          ? msg.sources.slice(0, 5000).map((s) => String(s).slice(0, 200))
+          : [];
+        p.pending = [];
+        p.library = 'uploading';
+        p.loaded = 0;
+        p.total = Math.min(Number(msg.total) || 0, MAX_TRACKS_PER_PLAYER);
+        break;
+      case 'lib_chunk':
+        if (!p.pending || !Array.isArray(msg.tracks)) return;
+        for (const t of msg.tracks) {
+          if (p.pending.length >= MAX_TRACKS_PER_PLAYER) break;
+          if (validTrack(t)) p.pending.push(t);
+        }
+        p.loaded = p.pending.length;
+        break;
+      case 'lib_end':
+        if (!p.pending) return;
+        p.tracks = p.pending;
+        p.pending = undefined;
+        p.library = 'ready';
+        p.loaded = p.total = p.tracks.length;
+        this.rebuildIndex();
+        break;
+      case 'settings':
+        if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can change settings');
+        if (this.phase !== 'lobby' && this.phase !== 'finished') return;
+        this.settings = mergeSettings(this.settings, msg.settings);
+        break;
+      case 'start':
+        if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can start the game');
+        if (this.phase !== 'lobby' && this.phase !== 'finished') return;
+        this.startGame(p);
+        return;
+      case 'vote': {
+        if (this.phase !== 'voting' || !this.round || this.round.locked.has(id)) return;
+        const targets = Array.isArray(msg.targets) ? msg.targets : [];
+        const valid = [...new Set(targets.filter((t) => typeof t === 'string' && this.players.has(t)))];
+        if (valid.length) this.round.votes.set(id, valid);
+        else this.round.votes.delete(id);
+        break;
+      }
+      case 'lock':
+        if (this.phase !== 'voting' || !this.round) return;
+        this.round.locked.add(id);
+        this.checkAllLocked();
+        break;
+      case 'continue':
+        if (this.phase !== 'reveal' || !this.round) return;
+        this.round.continued.add(id);
+        this.checkContinue();
+        break;
+      case 'skip_wait':
+        if (!isHost) return;
+        if (this.phase === 'reveal') this.advance();
+        else if (this.phase === 'voting') this.endVoting();
+        return;
+      case 'kick': {
+        if (!isHost || msg.id === id || !this.players.has(msg.id)) return;
+        const target = this.players.get(msg.id)!;
+        this.kicked.add(msg.id);
+        if (target.ws) this.send(target.ws, { t: 'error', code: 'kicked', message: 'You were kicked from this lobby.' });
+        this.removePlayer(msg.id);
+        return;
+      }
+      case 'to_lobby':
+        if (!isHost) return;
+        this.clearVoteTimer();
+        this.phase = 'lobby';
+        this.round = undefined;
+        this.endReason = undefined;
+        break;
+      case 'leave':
+        this.removePlayer(id);
+        return;
+      default:
+        return;
+    }
+    this.broadcast();
+  }
+
+  // ───────────────────────────── game flow ─────────────────────────────
+
+  private rebuildIndex() {
+    const libs = new Map(
+      [...this.players.values()].filter((p) => p.tracks.length).map((p) => [p.id, { sources: p.sources, tracks: p.tracks }]),
+    );
+    this.index = buildIndex(libs);
+  }
+
+  private isPlayed(g: SongGroup) {
+    return g.trackIds.some((t) => this.played.has(t));
+  }
+
+  private startGame(host: Player) {
+    for (const p of this.players.values()) p.score = 0;
+    this.roundsPlayed = 0;
+    this.endReason = undefined;
+    if (!this.startRound()) {
+      this.sendTo(host, 'no_songs', 'No songs available yet. Wait until at least one library has finished loading.');
+      this.phase = 'lobby';
+    }
+    this.broadcast();
+  }
+
+  /** Picks a random player, then a random unplayed song of theirs. */
+  private startRound(): boolean {
+    const candidates: { p: Player; groups: number[] }[] = [];
+    for (const p of this.players.values()) {
+      if (!p.connected || p.library !== 'ready') continue;
+      const groups = (this.index.playerGroups.get(p.id) ?? []).filter((gi) => !this.isPlayed(this.index.groups[gi]));
+      if (groups.length) candidates.push({ p, groups });
+    }
+    if (!candidates.length) return false;
+
+    const pick = candidates[shuffleIndex(candidates.length)];
+    const group = this.index.groups[pick.groups[shuffleIndex(pick.groups.length)]];
+    for (const t of group.trackIds) this.played.add(t);
+    const track = group.tracks.get(pick.p.id)!;
+
+    this.round = {
+      number: this.roundsPlayed + 1,
+      group,
+      track,
+      endsAt: Date.now() + this.settings.voteSeconds * 1000,
+      votes: new Map(),
+      locked: new Set(),
+      continued: new Set(),
+      waitingFor: new Set(),
+    };
+    this.phase = 'voting';
+    this.clearVoteTimer();
+    this.voteTimer = setTimeout(() => this.endVoting(), this.settings.voteSeconds * 1000 + 300);
+
+    for (const p of this.players.values()) {
+      if (p.ws) this.send(p.ws, { t: 'play', round: this.round.number, trackId: track.i });
+    }
+    return true;
+  }
+
+  private clearVoteTimer() {
+    if (this.voteTimer) clearTimeout(this.voteTimer);
+    this.voteTimer = undefined;
+  }
+
+  private checkAllLocked() {
+    if (this.phase !== 'voting' || !this.round) return;
+    const connected = [...this.players.values()].filter((p) => p.connected);
+    if (connected.length && connected.every((p) => this.round!.locked.has(p.id))) this.endVoting();
+  }
+
+  private endVoting() {
+    const r = this.round;
+    if (this.phase !== 'voting' || !r) return;
+    this.clearVoteTimer();
+
+    const owners = [...r.group.owners]
+      .filter(([pid]) => this.players.has(pid))
+      .map(([pid, sources]) => ({ id: pid, sources: [...sources].sort() }));
+    const ownerIds = new Set(owners.map((o) => o.id));
+
+    const votes: Record<string, string[]> = {};
+    const deltas: Record<string, number> = {};
+    for (const [pid, targets] of r.votes) {
+      const voter = this.players.get(pid);
+      if (!voter) continue;
+      const valid = targets.filter((t) => this.players.has(t));
+      votes[pid] = valid;
+      let delta = 0;
+      for (const t of valid) delta += ownerIds.has(t) ? this.settings.correctPoints : -this.settings.wrongPoints;
+      deltas[pid] = delta;
+      voter.score += delta;
+    }
+
+    r.reveal = { owners, votes, deltas };
+    r.waitingFor = new Set([...this.players.values()].filter((p) => p.connected).map((p) => p.id));
+    this.roundsPlayed = r.number;
+    this.phase = 'reveal';
+    this.broadcast();
+  }
+
+  private checkContinue() {
+    const r = this.round;
+    if (this.phase !== 'reveal' || !r) return;
+    const waiting = [...r.waitingFor].filter((id) => !r.continued.has(id) && this.players.get(id)?.connected);
+    if (waiting.length === 0) this.advance();
+  }
+
+  private advance() {
+    if (this.phase !== 'reveal') return;
+    const s = this.settings;
+    if (s.mode === 'rounds' && this.roundsPlayed >= s.rounds) return this.finish();
+    if (s.mode === 'score' && [...this.players.values()].some((p) => p.score >= s.targetScore)) return this.finish();
+    if (!this.startRound()) return this.finish('Out of songs – every song in the pool has been played.');
+    this.broadcast();
+  }
+
+  private finish(reason?: string) {
+    this.clearVoteTimer();
+    this.phase = 'finished';
+    this.round = undefined;
+    this.endReason = reason;
+    this.broadcast();
+  }
+
+  // ───────────────────────────── output ─────────────────────────────
+
+  private view(forId: string): LobbyView {
+    const r = this.round;
+    return {
+      code: this.code,
+      phase: this.phase,
+      settings: this.settings,
+      hostId: this.hostId,
+      you: forId,
+      players: [...this.players.values()]
+        .sort((a, b) => a.joinedAt - b.joinedAt)
+        .map((p) => ({
+          id: p.id,
+          name: p.name,
+          avatar: p.avatar,
+          connected: p.connected,
+          score: p.score,
+          library: p.library,
+          loaded: p.loaded,
+          total: p.total,
+        })),
+      round: r && {
+        number: r.number,
+        track: {
+          id: r.track.i,
+          name: r.track.n,
+          artists: r.track.a.map((a) => a[1]),
+          album: r.track.al,
+          image: r.track.im,
+        },
+        endsAt: r.endsAt,
+        locked: [...r.locked],
+        voting: [...r.votes.keys()],
+        myVote: r.votes.get(forId) ?? [],
+        myLocked: r.locked.has(forId),
+        reveal: r.reveal,
+        waitingFor: [...r.waitingFor].filter((id) => !r.continued.has(id) && this.players.get(id)?.connected),
+      },
+      roundsPlayed: this.roundsPlayed,
+      poolSize: this.index.groups.length,
+      endReason: this.endReason,
+      serverNow: Date.now(),
+    };
+  }
+
+  private broadcast() {
+    for (const p of this.players.values()) {
+      if (p.ws) this.send(p.ws, { t: 'state', state: this.view(p.id) });
+    }
+  }
+
+  private send(ws: WebSocket, msg: ServerMsg) {
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch {
+      /* socket already closed */
+    }
+  }
+
+  private sendTo(p: Player, code: ErrorCode, message: string) {
+    if (p.ws) this.send(p.ws, { t: 'error', code, message });
+  }
+
+  private fail(ws: WebSocket, code: ErrorCode, message: string): undefined {
+    this.send(ws, { t: 'error', code, message });
+    try {
+      ws.close(4001, code);
+    } catch {
+      /* ignore */
+    }
+    return undefined;
+  }
+}
+
+function mergeSettings(cur: Settings, patch: Partial<Settings> | undefined): Settings {
+  const next = { ...cur };
+  if (!patch || typeof patch !== 'object') return next;
+  if (patch.mode === 'rounds' || patch.mode === 'score') next.mode = patch.mode;
+  for (const key of Object.keys(SETTINGS_LIMITS) as (keyof typeof SETTINGS_LIMITS)[]) {
+    const v = Number(patch[key]);
+    if (patch[key] === undefined || !Number.isFinite(v)) continue;
+    const [min, max] = SETTINGS_LIMITS[key];
+    next[key] = Math.round(Math.min(max, Math.max(min, v)));
+  }
+  return next;
+}
