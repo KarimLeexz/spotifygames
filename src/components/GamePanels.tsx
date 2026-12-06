@@ -1,12 +1,67 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { SETTINGS_LIMITS, type ClientMsg, type LobbyView, type Settings, type TrackInfo } from '../../shared/protocol';
-import { Avatar, IconCheck, IconMusic, IconX } from './ui';
+import { SETTINGS_LIMITS, type ClientMsg, type LobbyView, type PublicPlayer, type Settings, type TrackInfo } from '../../shared/protocol';
+import { Avatar, IconCheck, IconDisc, IconHeart, IconList, IconMusic, IconX } from './ui';
 
 interface PanelProps {
   view: LobbyView;
   isHost: boolean;
   send: (msg: ClientMsg) => boolean;
+}
+
+const playerName = (view: LobbyView, id: string) => view.players.find((p) => p.id === id)?.name ?? 'Someone who left';
+
+// ───────────────────────────── sources (where a song was found) ─────────────────────────────
+
+const MAX_PILLS = 4;
+
+function PillGroup({ label, icon, items, color }: { label: string; icon: ComponentChildren; items: string[]; color: string }) {
+  if (!items.length) return null;
+  const shown = items.slice(0, MAX_PILLS);
+  const hidden = items.slice(MAX_PILLS);
+  return (
+    <div class="flex flex-wrap items-center gap-1">
+      <span class="mr-0.5 flex items-center gap-1 text-xs text-base-content/60">
+        {icon}
+        {label}
+      </span>
+      {shown.map((name) => (
+        <span key={name} class={`badge badge-soft badge-sm ${color} max-w-56`}>
+          <span class="truncate">{name}</span>
+        </span>
+      ))}
+      {hidden.length > 0 && (
+        <span class="tooltip" data-tip={hidden.join(', ')}>
+          <span class="badge badge-ghost badge-sm">+{hidden.length} more</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Groups "Liked Songs", "Album · X", "Playlist · Y" into tidy pill rows. */
+export function SourceList({ sources }: { sources: string[] }) {
+  const liked = sources.includes('Liked Songs');
+  const albums = sources.filter((s) => s.startsWith('Album · ')).map((s) => s.slice(8));
+  const playlists = sources.filter((s) => s.startsWith('Playlist · ')).map((s) => s.slice(11));
+  return (
+    <div class="flex flex-col gap-1">
+      {liked && (
+        <div>
+          <span class="badge badge-soft badge-sm badge-secondary">
+            <IconHeart class="size-3" /> Liked Songs
+          </span>
+        </div>
+      )}
+      <PillGroup label={albums.length > 1 ? 'Albums' : 'Album'} icon={<IconDisc class="size-3.5" />} items={albums} color="badge-accent" />
+      <PillGroup
+        label={playlists.length > 1 ? 'Playlists' : 'Playlist'}
+        icon={<IconList class="size-3.5" />}
+        items={playlists}
+        color="badge-info"
+      />
+    </div>
+  );
 }
 
 // ───────────────────────────── lobby / settings ─────────────────────────────
@@ -35,11 +90,11 @@ function NumberSetting({
     onCommit({ [field]: Math.min(max, Math.max(min, n)) });
   };
   return (
-    <label class="flex flex-col gap-1">
-      <span class="text-sm font-medium">{label}</span>
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">{label}</legend>
       <input
         type="number"
-        class="input input-sm w-full"
+        class="input w-full"
         min={min}
         max={max}
         value={value}
@@ -48,8 +103,8 @@ function NumberSetting({
         onChange={commit}
         onKeyDown={(e) => e.key === 'Enter' && commit()}
       />
-      {hint && <span class="text-xs text-base-content/50">{hint}</span>}
-    </label>
+      {hint && <p class="label">{hint}</p>}
+    </fieldset>
   );
 }
 
@@ -58,36 +113,40 @@ function SettingsCard({ view, isHost, send }: PanelProps) {
   const update = (patch: Partial<Settings>) => send({ t: 'settings', settings: patch });
   const disabled = !isHost;
   return (
-    <div class="card bg-base-100 shadow-sm">
-      <div class="card-body gap-4">
-        <div class="flex items-center justify-between">
+    <div class="card card-border bg-base-100">
+      <div class="card-body">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <h2 class="card-title">Lobby settings</h2>
-          {!isHost && <span class="text-xs text-base-content/50">Only the host can change these</span>}
+          {!isHost && <span class="badge badge-ghost">Only the host can change these</span>}
         </div>
-        <div class="flex flex-col gap-1">
-          <span class="text-sm font-medium">Game ends after</span>
-          <div class="join">
+        <fieldset class="fieldset">
+          <legend class="fieldset-legend">Game ends after</legend>
+          <div role="tablist" class="tabs tabs-box w-fit">
             <button
-              class={`btn btn-sm join-item ${s.mode === 'rounds' ? 'btn-primary' : ''}`}
+              role="tab"
+              aria-selected={s.mode === 'rounds'}
+              class={`tab ${s.mode === 'rounds' ? 'tab-active' : ''} ${disabled ? 'tab-disabled' : ''}`}
               disabled={disabled}
               onClick={() => update({ mode: 'rounds' })}
             >
               Number of rounds
             </button>
             <button
-              class={`btn btn-sm join-item ${s.mode === 'score' ? 'btn-primary' : ''}`}
+              role="tab"
+              aria-selected={s.mode === 'score'}
+              class={`tab ${s.mode === 'score' ? 'tab-active' : ''} ${disabled ? 'tab-disabled' : ''}`}
               disabled={disabled}
               onClick={() => update({ mode: 'score' })}
             >
               Target score
             </button>
           </div>
-        </div>
-        <div class="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        </fieldset>
+        <div class="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
           {s.mode === 'rounds' ? (
-            <NumberSetting label="Rounds" field="rounds" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Rounds" hint="songs to play" field="rounds" settings={s} disabled={disabled} onCommit={update} />
           ) : (
-            <NumberSetting label="Target score" field="targetScore" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Target score" hint="first to reach it wins" field="targetScore" settings={s} disabled={disabled} onCommit={update} />
           )}
           <NumberSetting label="Correct guess" hint="points per right person" field="correctPoints" settings={s} disabled={disabled} onCommit={update} />
           <NumberSetting label="Wrong guess" hint="points subtracted" field="wrongPoints" settings={s} disabled={disabled} onCommit={update} />
@@ -101,42 +160,60 @@ function SettingsCard({ view, isHost, send }: PanelProps) {
 export function LobbyPanel({ view, isHost, send }: PanelProps) {
   const ready = view.players.filter((p) => p.library === 'ready');
   const loading = view.players.filter((p) => p.library === 'loading' || p.library === 'uploading' || p.library === 'none');
+  const s = view.settings;
   return (
     <div class="flex flex-col gap-4">
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body gap-3">
+      <div class="card card-border bg-base-100">
+        <div class="card-body">
           <h2 class="card-title">How to play</h2>
-          <ul class="list-disc space-y-1 pl-5 text-sm text-base-content/80">
-            <li>A random song from someone's library starts on everyone's Spotify device.</li>
-            <li>
-              Select <b>everyone</b> you think has the song saved (liked, saved album or own playlist) — yourself included.
-            </li>
-            <li>
-              +{view.settings.correctPoints} per correct person, −{view.settings.wrongPoints} per wrong one. No vote = 0.
-              Votes stay hidden until the time is up.
+          <ul class="steps steps-vertical">
+            <li class="step step-neutral">A random song from someone's library plays on everyone's Spotify</li>
+            <li class="step step-neutral">Pick everyone you think has it saved — yourself included</li>
+            <li class="step step-neutral">
+              +{s.correctPoints} per right person, −{s.wrongPoints} per wrong one. Votes stay hidden until time is up
             </li>
           </ul>
         </div>
       </div>
+
       <SettingsCard view={view} isHost={isHost} send={send} />
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body flex-row flex-wrap items-center gap-4">
-          <div class="flex-1 text-sm">
-            <div>
-              <b>{ready.length}</b> of {view.players.length} libraries ready · <b>{view.poolSize.toLocaleString()}</b> unique
-              songs in the pool
+
+      <div class="card card-border bg-base-100">
+        <div class="card-body gap-4">
+          <div class="stats stats-vertical sm:stats-horizontal">
+            <div class="stat">
+              <div class="stat-title">Libraries ready</div>
+              <div class="stat-value">
+                {ready.length}
+                <span class="text-base-content/40">/{view.players.length}</span>
+              </div>
+              <div class="stat-desc truncate">{loading.length ? `Loading: ${loading.map((p) => p.name).join(', ')}` : 'Everyone is ready'}</div>
             </div>
-            {loading.length > 0 && (
-              <div class="text-base-content/60">Still loading: {loading.map((p) => p.name).join(', ')} (they join the pool when done)</div>
+            <div class="stat">
+              <div class="stat-title">Songs in the pool</div>
+              <div class="stat-value">{view.poolSize.toLocaleString()}</div>
+              <div class="stat-desc">unique songs, versions merged</div>
+            </div>
+            <div class="stat">
+              <div class="stat-title">Game length</div>
+              <div class="stat-value">{s.mode === 'rounds' ? s.rounds : s.targetScore}</div>
+              <div class="stat-desc">{s.mode === 'rounds' ? 'rounds' : 'points to win'}</div>
+            </div>
+          </div>
+          <div class="card-actions items-center justify-end">
+            {loading.length > 0 && <span class="text-sm text-base-content/60">Players still loading join the pool when done.</span>}
+            {isHost ? (
+              <div class="aura aura-glow text-primary">
+                <button class="btn btn-primary btn-lg" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
+                  Start game
+                </button>
+              </div>
+            ) : (
+              <span class="flex items-center gap-2 text-sm text-base-content/60">
+                <span class="loading loading-dots loading-sm" /> Waiting for the host to start
+              </span>
             )}
           </div>
-          {isHost ? (
-            <button class="btn btn-primary btn-lg" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
-              Start game
-            </button>
-          ) : (
-            <span class="text-sm text-base-content/60">Waiting for the host to start…</span>
-          )}
         </div>
       </div>
     </div>
@@ -145,21 +222,29 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
 
 // ───────────────────────────── track card ─────────────────────────────
 
+function Cover({ track, size }: { track: TrackInfo; size: string }) {
+  return track.image ? (
+    <div class="relative shrink-0">
+      {/* blurred copy of the cover as a soft glow behind it */}
+      <img src={track.image} alt="" aria-hidden="true" class={`absolute inset-0 ${size} scale-110 rounded-box object-cover opacity-50 blur-2xl`} />
+      <img src={track.image} alt={`Cover of ${track.album}`} class={`relative ${size} rounded-box object-cover shadow-xl`} />
+    </div>
+  ) : (
+    <div class={`flex ${size} shrink-0 items-center justify-center rounded-box bg-base-300`}>
+      <IconMusic class="size-10 opacity-40" />
+    </div>
+  );
+}
+
 function TrackCard({ track, children }: { track: TrackInfo; children?: ComponentChildren }) {
   return (
-    <div class="flex items-center gap-4">
-      {track.image ? (
-        <img src={track.image} alt="" class="size-24 shrink-0 rounded-box object-cover shadow sm:size-32" />
-      ) : (
-        <div class="flex size-24 shrink-0 items-center justify-center rounded-box bg-base-300 sm:size-32">
-          <IconMusic class="size-10 opacity-40" />
-        </div>
-      )}
+    <div class="flex flex-col items-center gap-5 text-center sm:flex-row sm:text-left">
+      <Cover track={track} size="size-32 sm:size-40" />
       <div class="min-w-0 flex-1">
-        <div class="truncate text-xl font-bold sm:text-2xl" title={track.name}>
+        <div class="line-clamp-2 text-2xl font-bold sm:text-3xl" title={track.name}>
           {track.name}
         </div>
-        <div class="truncate text-base-content/70">{track.artists.join(', ')}</div>
+        <div class="mt-1 truncate text-lg text-base-content/70">{track.artists.join(', ')}</div>
         <div class="truncate text-sm text-base-content/50">{track.album}</div>
         {children}
       </div>
@@ -179,7 +264,46 @@ function useNow(interval = 250) {
 }
 
 function roundLabel(view: LobbyView, n: number) {
-  return view.settings.mode === 'rounds' ? `Round ${n} / ${view.settings.rounds}` : `Round ${n} · first to ${view.settings.targetScore}`;
+  return view.settings.mode === 'rounds' ? `Round ${n} of ${view.settings.rounds}` : `Round ${n} · first to ${view.settings.targetScore}`;
+}
+
+function Timer({ left, total }: { left: number; total: number }) {
+  const seconds = Math.min(999, Math.ceil(left / 1000));
+  const pct = Math.round((left / total) * 100);
+  const color = seconds <= 5 ? 'text-error' : seconds <= 10 ? 'text-warning' : 'text-base-content';
+  return (
+    <div
+      class={`radial-progress ${color} transition-colors`}
+      style={`--value:${pct};--size:4.5rem;--thickness:5px;`}
+      aria-valuenow={pct}
+      role="progressbar"
+    >
+      <span class="countdown font-mono text-2xl font-bold">
+        <span style={`--value:${seconds};`} aria-live="polite" aria-label={String(seconds)}>
+          {seconds}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+function LockedAvatars({ players }: { players: PublicPlayer[] }) {
+  if (!players.length) return null;
+  const shown = players.slice(0, 6);
+  return (
+    <div class="avatar-group -space-x-3">
+      {shown.map((p) => (
+        <Avatar key={p.id} name={p.name} src={p.avatar} size="size-7" />
+      ))}
+      {players.length > shown.length && (
+        <div class="avatar avatar-placeholder">
+          <div class="size-7 rounded-full bg-neutral text-neutral-content">
+            <span class="text-xs">+{players.length - shown.length}</span>
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { clockOffset: number }) {
@@ -189,8 +313,8 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
   const now = useNow();
   const total = view.settings.voteSeconds * 1000;
   const left = Math.max(0, r.endsAt - (now + clockOffset));
-  const seconds = Math.ceil(left / 1000);
   const connected = view.players.filter((p) => p.connected);
+  const locked = view.players.filter((p) => r.locked.includes(p.id));
 
   const toggle = (id: string) => {
     if (r.myLocked) return;
@@ -200,40 +324,40 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
   };
 
   return (
-    <div class="card bg-base-100 shadow-sm">
-      <div class="card-body gap-5">
+    <div class="card card-border bg-base-100">
+      <div class="card-body gap-6">
         <div class="flex items-center justify-between gap-2">
-          <span class="badge badge-ghost">{roundLabel(view, r.number)}</span>
-          <span class={`font-mono text-2xl font-bold tabular-nums ${seconds <= 5 ? 'text-error' : ''}`}>{seconds}s</span>
+          <span class="badge badge-soft">{roundLabel(view, r.number)}</span>
+          <Timer left={left} total={total} />
         </div>
-        <progress class={`progress w-full ${seconds <= 5 ? 'progress-error' : 'progress-primary'}`} value={left} max={total} />
+
         <TrackCard track={r.track} />
 
         <div>
-          <h3 class="mb-1 font-semibold">Who has this song?</h3>
-          <p class="mb-3 text-sm text-base-content/60">Select everyone you think has it saved. You can include yourself.</p>
-          <div class="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          <h3 class="text-lg font-semibold">Who has this song saved?</h3>
+          <p class="mb-3 text-sm text-base-content/60">Select everyone you think has it. You can include yourself.</p>
+          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {view.players.map((p) => {
               const on = selected.includes(p.id);
               return (
                 <button
                   key={p.id}
-                  class={`btn h-auto justify-start gap-2 py-2 ${on ? 'btn-primary' : 'btn-outline'} ${!p.connected ? 'opacity-60' : ''}`}
+                  class={`btn btn-lg h-auto justify-start gap-3 py-2 ${on ? 'btn-secondary' : 'btn-soft'} ${!p.connected ? 'opacity-60' : ''}`}
                   disabled={r.myLocked}
                   onClick={() => toggle(p.id)}
                   aria-pressed={on}
                 >
-                  <Avatar name={p.name} src={p.avatar} size="size-7" />
-                  <span class="truncate">{p.name}</span>
-                  {on && <IconCheck class="ml-auto size-4" />}
+                  <Avatar name={p.name} src={p.avatar} size="size-8" />
+                  <span class="truncate text-base">{p.name}</span>
+                  {on && <IconCheck class="ml-auto size-5" />}
                 </button>
               );
             })}
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
-          <button class="btn btn-success" disabled={r.myLocked} onClick={() => send({ t: 'lock' })}>
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+          <button class="btn btn-primary" disabled={r.myLocked} onClick={() => send({ t: 'lock' })}>
             {r.myLocked ? (
               <>
                 <IconCheck class="size-4" /> Locked in
@@ -244,17 +368,20 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
               'Lock in (no vote)'
             )}
           </button>
-          <span class="text-sm text-base-content/60">
-            {r.locked.length} / {connected.length} locked in
-          </span>
-          <div class="flex-1" />
+          <div class="flex items-center gap-2 text-sm text-base-content/60">
+            <LockedAvatars players={locked} />
+            <span>
+              {r.locked.length} / {connected.length} locked in
+            </span>
+          </div>
+          <div class="hidden flex-1 sm:block" />
           {isHost && (
             <button class="btn btn-ghost btn-sm" onClick={() => send({ t: 'skip_wait' })}>
               End voting now
             </button>
           )}
         </div>
-        {!r.myLocked && <p class="-mt-2 text-xs text-base-content/50">Your selection counts when the time runs out, even without locking in.</p>}
+        {!r.myLocked && <p class="-mt-3 text-xs text-base-content/50">Your selection counts when the time runs out, even without locking in.</p>}
       </div>
     </div>
   );
@@ -262,46 +389,77 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
 
 // ───────────────────────────── reveal ─────────────────────────────
 
+function Delta({ value }: { value: number }) {
+  const cls = value > 0 ? 'badge-success' : value < 0 ? 'badge-error' : 'badge-ghost';
+  return <span class={`badge badge-soft font-mono font-semibold ${cls}`}>{value > 0 ? `+${value}` : value}</span>;
+}
+
 export function RevealPanel({ view, isHost, send }: PanelProps) {
   const r = view.round!;
   const rev = r.reveal!;
   const owners = new Set(rev.owners.map((o) => o.id));
-  const name = (id: string) => view.players.find((p) => p.id === id)?.name ?? 'Someone who left';
   const meWaiting = r.waitingFor.includes(view.you);
+  const me = view.players.find((p) => p.id === view.you);
+  const myPicks = rev.votes[view.you] ?? [];
+  const myHits = myPicks.filter((id) => owners.has(id)).length;
   const voters = view.players
     .map((p) => ({ p, picks: rev.votes[p.id] ?? [], delta: rev.deltas[p.id] ?? 0 }))
-    .sort((a, b) => b.delta - a.delta);
+    .sort((a, b) => b.delta - a.delta || b.p.score - a.p.score);
 
   return (
-    <div class="card bg-base-100 shadow-sm">
-      <div class="card-body gap-5">
-        <span class="badge badge-ghost">{roundLabel(view, r.number)} · Results</span>
+    <div class="card card-border bg-base-100">
+      <div class="card-body gap-6">
+        <span class="badge badge-soft self-start">{roundLabel(view, r.number)} · Results</span>
         <TrackCard track={r.track} />
 
+        <div class="stats stats-vertical bg-base-200 sm:stats-horizontal">
+          <div class="stat">
+            <div class="stat-title">Your points</div>
+            <div class={`stat-value ${(rev.deltas[view.you] ?? 0) > 0 ? 'text-success' : (rev.deltas[view.you] ?? 0) < 0 ? 'text-error' : ''}`}>
+              {(rev.deltas[view.you] ?? 0) > 0 ? '+' : ''}
+              {rev.deltas[view.you] ?? 0}
+            </div>
+            <div class="stat-desc">{myPicks.length ? `${myHits} of ${myPicks.length} picks right` : 'You did not vote'}</div>
+          </div>
+          <div class="stat">
+            <div class="stat-title">Found owners</div>
+            <div class="stat-value">
+              {myHits}
+              <span class="text-base-content/40">/{rev.owners.length}</span>
+            </div>
+            <div class="stat-desc">people had this song</div>
+          </div>
+          <div class="stat">
+            <div class="stat-title">Your score</div>
+            <div class="stat-value">{me?.score ?? 0}</div>
+            <div class="stat-desc">{view.settings.mode === 'score' ? `first to ${view.settings.targetScore}` : `after ${r.number} of ${view.settings.rounds}`}</div>
+          </div>
+        </div>
+
         <div>
-          <h3 class="mb-2 font-semibold">Saved by</h3>
+          <h3 class="mb-2 text-lg font-semibold">Saved by</h3>
           {rev.owners.length ? (
-            <div class="flex flex-col gap-2">
+            <ul class="list rounded-box bg-base-200">
               {rev.owners.map((o) => {
                 const p = view.players.find((x) => x.id === o.id);
                 return (
-                  <div key={o.id} class="flex items-start gap-3 rounded-box bg-success/10 p-2">
-                    <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-8" />
-                    <div class="min-w-0">
-                      <div class="font-medium">{name(o.id)}</div>
-                      <div class="text-xs text-base-content/60">{o.sources.join(' · ')}</div>
+                  <li key={o.id} class="list-row items-start">
+                    <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-10" />
+                    <div class="flex min-w-0 flex-col gap-1.5">
+                      <div class="font-semibold">{playerName(view, o.id)}</div>
+                      <SourceList sources={o.sources} />
                     </div>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           ) : (
             <p class="text-sm text-base-content/60">Nobody who is still in the lobby.</p>
           )}
         </div>
 
         <div class="overflow-x-auto">
-          <table class="table table-sm">
+          <table class="table table-zebra">
             <thead>
               <tr>
                 <th>Player</th>
@@ -312,14 +470,19 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
             <tbody>
               {voters.map(({ p, picks, delta }) => (
                 <tr key={p.id}>
-                  <td class="font-medium">{p.name}</td>
+                  <td>
+                    <div class="flex items-center gap-2 font-medium">
+                      <Avatar name={p.name} src={p.avatar} size="size-6" />
+                      {p.name}
+                    </div>
+                  </td>
                   <td>
                     {picks.length ? (
                       <div class="flex flex-wrap gap-1">
                         {picks.map((id) => (
-                          <span key={id} class={`badge badge-sm gap-1 ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
+                          <span key={id} class={`badge badge-sm ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
                             {owners.has(id) ? <IconCheck class="size-3" /> : <IconX class="size-3" />}
-                            {name(id)}
+                            {playerName(view, id)}
                           </span>
                         ))}
                       </div>
@@ -327,8 +490,8 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
                       <span class="text-base-content/40">no vote</span>
                     )}
                   </td>
-                  <td class={`text-right font-mono font-semibold ${delta > 0 ? 'text-success' : delta < 0 ? 'text-error' : 'text-base-content/50'}`}>
-                    {delta > 0 ? `+${delta}` : delta}
+                  <td class="text-right">
+                    <Delta value={delta} />
                   </td>
                 </tr>
               ))}
@@ -336,14 +499,14 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
           </table>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3">
+        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
           <button class="btn btn-primary" disabled={!meWaiting} onClick={() => send({ t: 'continue' })}>
             {meWaiting ? 'Continue' : 'Waiting for others…'}
           </button>
           {r.waitingFor.length > 0 && (
-            <span class="text-sm text-base-content/60">Waiting for: {r.waitingFor.map(name).join(', ')}</span>
+            <span class="text-sm text-base-content/60">Waiting for: {r.waitingFor.map((id) => playerName(view, id)).join(', ')}</span>
           )}
-          <div class="flex-1" />
+          <div class="hidden flex-1 sm:block" />
           {isHost && r.waitingFor.length > 0 && (
             <button class="btn btn-ghost btn-sm" onClick={() => send({ t: 'skip_wait' })}>
               Skip waiting
@@ -357,31 +520,52 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
 
 // ───────────────────────────── finished ─────────────────────────────
 
+const PODIUM = [
+  { place: 2, height: 'h-20', medal: '🥈' },
+  { place: 1, height: 'h-28', medal: '🥇' },
+  { place: 3, height: 'h-14', medal: '🥉' },
+];
+
 export function FinishedPanel({ view, isHost, send }: PanelProps) {
   const ranking = [...view.players].sort((a, b) => b.score - a.score);
-  const medals = ['🥇', '🥈', '🥉'];
-  let rank = 0;
+  // Competition ranking: equal scores share a place.
+  const places = ranking.map((p) => ranking.findIndex((x) => x.score === p.score) + 1);
+  const podium = PODIUM.map((slot) => ({ ...slot, player: ranking[slot.place - 1] })).filter((s) => s.player);
+  const rest = ranking.slice(3);
+
   return (
     <div class="flex flex-col gap-4">
-      <div class="card bg-base-100 shadow-sm">
-        <div class="card-body items-center gap-4 text-center">
-          <h2 class="text-3xl font-extrabold">Game over</h2>
+      <div class="card card-border bg-base-100">
+        <div class="card-body items-center gap-6 text-center">
+          <h2 class="text-4xl font-black">Game over</h2>
           {view.endReason && <p class="text-sm text-base-content/60">{view.endReason}</p>}
-          <ol class="flex w-full max-w-md flex-col gap-2">
-            {ranking.map((p, i) => {
-              if (i === 0 || p.score !== ranking[i - 1].score) rank = i;
-              return (
-                <li key={p.id} class={`flex items-center gap-3 rounded-box p-2 ${rank === 0 ? 'bg-warning/15' : 'bg-base-200'}`}>
-                  <span class="w-8 text-center text-xl">{medals[rank] ?? `${rank + 1}.`}</span>
+
+          <div class="flex w-full max-w-lg items-end justify-center gap-3">
+            {podium.map(({ place, height, medal, player }) => (
+              <div key={player!.id} class="flex flex-1 flex-col items-center gap-2">
+                <Avatar name={player!.name} src={player!.avatar} size={place === 1 ? 'size-16' : 'size-12'} />
+                <div class="w-full truncate font-semibold">{player!.name}</div>
+                <div class="font-mono text-lg font-bold">{player!.score}</div>
+                <div class={`flex w-full ${height} items-start justify-center rounded-t-box bg-base-200 pt-2 text-3xl`}>{medal}</div>
+              </div>
+            ))}
+          </div>
+
+          {rest.length > 0 && (
+            <ul class="list w-full max-w-lg rounded-box bg-base-200 text-left">
+              {rest.map((p, i) => (
+                <li key={p.id} class="list-row items-center">
+                  <span class="w-6 text-center font-mono text-base-content/60">{places[i + 3]}.</span>
                   <Avatar name={p.name} src={p.avatar} size="size-8" />
-                  <span class="flex-1 truncate text-left font-medium">{p.name}</span>
-                  <span class="font-mono text-lg font-bold">{p.score}</span>
+                  <span class="list-col-grow truncate font-medium">{p.name}</span>
+                  <span class="font-mono font-bold">{p.score}</span>
                 </li>
-              );
-            })}
-          </ol>
+              ))}
+            </ul>
+          )}
+
           {isHost ? (
-            <div class="flex flex-wrap justify-center gap-2">
+            <div class="card-actions justify-center">
               <button class="btn btn-primary" onClick={() => send({ t: 'start' })}>
                 Play again
               </button>
@@ -390,7 +574,9 @@ export function FinishedPanel({ view, isHost, send }: PanelProps) {
               </button>
             </div>
           ) : (
-            <span class="text-sm text-base-content/60">Waiting for the host…</span>
+            <span class="flex items-center gap-2 text-sm text-base-content/60">
+              <span class="loading loading-dots loading-sm" /> Waiting for the host
+            </span>
           )}
         </div>
       </div>

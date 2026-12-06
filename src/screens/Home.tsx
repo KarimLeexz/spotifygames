@@ -68,12 +68,21 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
   const ready = session.status === 'ready';
 
   return (
-    <div class="mx-auto flex max-w-lg flex-col gap-6 py-6">
-      <div class="text-center">
-        <h1 class="text-4xl font-extrabold tracking-tight">Whose Song?</h1>
-        <p class="mt-2 text-base-content/70">
-          Everyone connects Spotify. Random songs from your libraries play — guess who has them saved.
-        </p>
+    <div class="mx-auto flex max-w-lg flex-col gap-6 py-4">
+      <div class="hero">
+        <div class="hero-content flex-col px-0 text-center">
+          <h1 class="title-gradient pb-1 text-5xl font-black tracking-tight sm:text-6xl">
+            Whose Song?
+          </h1>
+          <p class="max-w-md text-base-content/70">
+            Everyone connects Spotify. Random songs from your libraries play — guess who has them saved.
+          </p>
+          <ul class="steps mt-2 w-full text-sm">
+            <li class={`step ${ready ? 'step-neutral' : 'step-primary'}`}>Connect Spotify</li>
+            <li class={`step ${ready ? 'step-primary' : ''}`}>Create or join</li>
+            <li class="step">Guess!</li>
+          </ul>
+        </div>
       </div>
 
       {access.status?.status === 'pending' && (
@@ -85,11 +94,11 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
         </div>
       )}
 
-      <div class="card bg-base-100 shadow-sm">
+      <div class="card card-border bg-base-100">
         <div class="card-body gap-4">
           {session.status === 'ready' ? (
             <div class="flex items-center gap-3">
-              <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" />
+              <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
               <div class="min-w-0 flex-1">
                 <div class="text-sm text-base-content/60">Connected as</div>
                 <div class="truncate text-lg font-semibold">{session.profile.name}</div>
@@ -100,7 +109,6 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
             </div>
           ) : (
             <>
-              <h2 class="card-title">1. Connect Spotify</h2>
               {session.status === 'notRegistered' && (
                 <div role="alert" class="alert alert-warning alert-soft flex-col items-start">
                   <span>
@@ -152,9 +160,9 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
         </div>
       </div>
 
-      <div class={`card bg-base-100 shadow-sm ${ready ? '' : 'pointer-events-none opacity-50'}`}>
+      <div class={`card card-border bg-base-100 ${ready ? '' : 'pointer-events-none opacity-50'}`} aria-disabled={!ready}>
         <div class="card-body gap-4">
-          <h2 class="card-title">{ready ? 'Play' : '2. Play'}</h2>
+          <h2 class="card-title">Play</h2>
           <form onSubmit={join} class="join w-full">
             <input
               class="input join-item flex-1 font-mono uppercase tracking-widest"
@@ -164,12 +172,12 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
               onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
               disabled={!ready}
             />
-            <button class="btn btn-primary join-item" disabled={!ready || code.length < 4}>
+            <button class="btn join-item" disabled={!ready || code.length < 4}>
               Join
             </button>
           </form>
           <div class="divider my-0 text-xs text-base-content/50">or</div>
-          <button class="btn btn-outline" disabled={!ready} onClick={() => openLobby(randomLobbyCode(), true)}>
+          <button class="btn btn-primary" disabled={!ready} onClick={() => openLobby(randomLobbyCode(), true)}>
             Create a new lobby
           </button>
         </div>

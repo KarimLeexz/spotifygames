@@ -44,7 +44,7 @@ export function AdminScreen() {
   if (!data) {
     return (
       <form
-        class="card mx-auto mt-10 max-w-sm bg-base-100 shadow-sm"
+        class="card card-border mx-auto mt-10 max-w-sm bg-base-100"
         onSubmit={(e) => {
           e.preventDefault();
           void refresh();
@@ -96,7 +96,7 @@ export function AdminScreen() {
 
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {data.apps.map((a, i) => (
-          <div key={a.clientId} class="card bg-base-100 shadow-sm">
+          <div key={a.clientId} class="card card-border bg-base-100">
             <div class="card-body gap-1 p-4">
               <div class="font-semibold">{a.label}</div>
               <progress class="progress progress-primary" value={a.used} max={a.capacity} />
@@ -111,7 +111,7 @@ export function AdminScreen() {
         ))}
       </div>
 
-      <div class="card bg-base-100 shadow-sm">
+      <div class="card card-border bg-base-100">
         <div class="card-body">
           <h2 class="card-title">Pending requests ({pending.length})</h2>
           {pending.length === 0 ? (
@@ -171,7 +171,7 @@ export function AdminScreen() {
         </div>
       </div>
 
-      <div class="card bg-base-100 shadow-sm">
+      <div class="card card-border bg-base-100">
         <div class="card-body">
           <h2 class="card-title">Registered users ({active.length})</h2>
           <ul class="flex flex-col gap-1">

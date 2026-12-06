@@ -1,3 +1,4 @@
+import type { JSX } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { APP_URL } from './env';
 import { getAppChoice } from './spotify/apps';
@@ -8,7 +9,11 @@ import { HomeScreen } from './screens/Home';
 import { LobbyScreen } from './screens/Lobby';
 import { AdminScreen } from './screens/Admin';
 
-export type Route = { name: 'home'; join?: string } | { name: 'lobby'; code: string; create: boolean } | { name: 'admin' };
+export type Route =
+  | { name: 'home'; join?: string }
+  | { name: 'lobby'; code: string; create: boolean }
+  | { name: 'admin' }
+  | { name: 'preview'; view: string };
 
 export type Session =
   | { status: 'checking' }
@@ -21,6 +26,7 @@ const CREATE_KEY = 'sg.createCode';
 function readRoute(): Route {
   const params = new URLSearchParams(location.search);
   if (params.has('admin')) return { name: 'admin' };
+  if (import.meta.env.DEV && params.has('preview')) return { name: 'preview', view: params.get('preview') || 'lobby' };
   const code = params.get('lobby')?.toUpperCase();
   if (code && /^[A-Z0-9]{4,8}$/.test(code)) {
     let create = false;
@@ -53,6 +59,14 @@ export function openLobby(code: string, create: boolean) {
 export function App() {
   const [route, setRoute] = useState<Route>(() => (location.pathname.endsWith('/callback') ? { name: 'home' } : readRoute()));
   const [session, setSession] = useState<Session>({ status: 'checking' });
+  const [Preview, setPreview] = useState<null | ((p: { name: string }) => JSX.Element)>(null);
+
+  useEffect(() => {
+    // Dev-only design preview; this branch is removed from production builds.
+    if (import.meta.env.DEV && route.name === 'preview' && !Preview) {
+      void import('./dev/Preview').then((m) => setPreview(() => m.Preview));
+    }
+  }, [route]);
 
   useEffect(() => {
     const sync = () => setRoute(readRoute());
@@ -101,7 +115,7 @@ export function App() {
   return (
     <ToastProvider>
       <div class="flex min-h-screen flex-col bg-base-200">
-        <header class="navbar sticky top-0 z-30 border-b border-base-300 bg-base-100/90 px-4 backdrop-blur">
+        <header class="navbar sticky top-0 z-30 border-b border-base-300 bg-base-100/80 px-4 backdrop-blur">
           <div class="flex-1">
             <a
               href={APP_URL}
@@ -136,7 +150,9 @@ export function App() {
         </header>
 
         <main class="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6">
-          {session.status === 'checking' ? (
+          {route.name === 'preview' ? (
+            Preview && <Preview name={route.view} />
+          ) : session.status === 'checking' ? (
             <div class="flex justify-center py-24">
               <span class="loading loading-spinner loading-lg text-primary" />
             </div>
