@@ -11,7 +11,8 @@
     "preview": "vite preview --host 127.0.0.1 --port 5173",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p worker/tsconfig.json --noEmit",
     "test": "vitest run",
-    "deploy:worker": "wrangler deploy --config worker/wrangler.toml"
+    "deploy:worker": "wrangler deploy --config worker/wrangler.toml",
+    "bots": "node scripts/bots.ts"
   },
   "dependencies": {
     "preact": "^11.3.0"

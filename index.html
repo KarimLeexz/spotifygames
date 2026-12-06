@@ -7,6 +7,10 @@
     <title>Whose Song?</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎧</text></svg>" />
     <script>
+      // Spotify does not accept "localhost" redirect URIs; always use the loopback IP locally.
+      if (location.hostname === 'localhost') {
+        location.replace(location.href.replace('//localhost', '//127.0.0.1'));
+      }
       try {
         var t = localStorage.getItem('sg.theme');
         document.documentElement.setAttribute('data-theme', t === 'light' ? 'light' : 'dark');
