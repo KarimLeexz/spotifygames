@@ -7,13 +7,16 @@ const SCOPES = [
   'playlist-read-collaborative',
   'user-read-playback-state',
   'user-modify-playback-state',
-].join(' ');
+  'user-top-read',
+];
 
 interface Tokens {
   clientId: string;
   access: string;
   refresh: string;
   expiresAt: number;
+  /** Scopes granted by Spotify (space separated). */
+  scope?: string;
 }
 
 interface PendingLogin {
@@ -44,7 +47,7 @@ export async function beginLogin(clientId: string, returnTo: string) {
   const params = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
-    scope: SCOPES,
+    scope: SCOPES.join(' '),
     redirect_uri: REDIRECT_URI,
     state,
     code_challenge_method: 'S256',
@@ -68,6 +71,7 @@ async function tokenRequest(body: Record<string, string>): Promise<Tokens & { ra
     access: data.access_token,
     refresh: typeof data.refresh_token === 'string' ? data.refresh_token : (body.refresh_token ?? ''),
     expiresAt: Date.now() + (Number(data.expires_in) || 3600) * 1000,
+    scope: typeof data.scope === 'string' ? data.scope : body.scope,
     raw: data,
   };
 }
@@ -90,7 +94,7 @@ export async function handleCallback(): Promise<string> {
     client_id: pending.clientId,
     code_verifier: pending.verifier,
   });
-  save(TOKENS_KEY, { clientId: t.clientId, access: t.access, refresh: t.refresh, expiresAt: t.expiresAt } satisfies Tokens);
+  save(TOKENS_KEY, { clientId: t.clientId, access: t.access, refresh: t.refresh, expiresAt: t.expiresAt, scope: t.scope } satisfies Tokens);
   return pending.returnTo;
 }
 
@@ -104,7 +108,13 @@ export async function getAccessToken(forceRefresh = false): Promise<string | nul
   if (!t.refresh) return null;
   refreshing ??= tokenRequest({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: t.clientId })
     .then((n) => {
-      save(TOKENS_KEY, { clientId: n.clientId, access: n.access, refresh: n.refresh, expiresAt: n.expiresAt } satisfies Tokens);
+      save(TOKENS_KEY, {
+        clientId: n.clientId,
+        access: n.access,
+        refresh: n.refresh,
+        expiresAt: n.expiresAt,
+        scope: n.scope ?? t.scope,
+      } satisfies Tokens);
       return n.access;
     })
     .catch(() => {
@@ -119,6 +129,12 @@ export async function getAccessToken(forceRefresh = false): Promise<string | nul
 
 export function loggedInClientId(): string | null {
   return load<Tokens>(TOKENS_KEY)?.clientId ?? null;
+}
+
+/** False when the stored login is missing a permission the app needs now (e.g. after adding top tracks). */
+export function hasRequiredScopes(): boolean {
+  const granted = new Set((load<Tokens>(TOKENS_KEY)?.scope ?? '').split(' '));
+  return SCOPES.every((s) => granted.has(s));
 }
 
 export function logout() {

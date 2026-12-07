@@ -2,7 +2,9 @@ import { DurableObject } from 'cloudflare:workers';
 import { MAX_PLAYERS, MAX_TRACKS_PER_PLAYER } from '../../shared/config';
 import {
   DEFAULT_SETTINGS,
+  kindOfSource,
   SETTINGS_LIMITS,
+  SOURCE_KINDS,
   type ClientMsg,
   type ErrorCode,
   type LibraryStatus,
@@ -11,6 +13,8 @@ import {
   type Reveal,
   type ServerMsg,
   type Settings,
+  type SourceKind,
+  type TopTrack,
   type TrackIn,
 } from '../../shared/protocol';
 import { buildIndex, type SongGroup, type SongIndex } from './songIndex';
@@ -33,9 +37,13 @@ interface Player {
   logCount: number;
   libStartedAt?: number;
   sources: string[];
+  /** Kind of each entry in `sources` */
+  kinds: SourceKind[];
   tracks: TrackIn[];
   pending?: TrackIn[];
 }
+
+const KINDS = new Set<string>(SOURCE_KINDS.map((k) => k.kind));
 
 interface Round {
   number: number;
@@ -209,6 +217,7 @@ export class Lobby extends DurableObject<Env> {
         total: 0,
         logCount: 0,
         sources: [],
+        kinds: [],
         tracks: [],
       };
       this.players.set(id, p);
@@ -369,6 +378,10 @@ export class Lobby extends DurableObject<Env> {
         p.sources = Array.isArray(msg.sources)
           ? msg.sources.slice(0, 5000).map((s) => String(s).slice(0, 200))
           : [];
+        p.kinds = p.sources.map((name, i) => {
+          const k = Array.isArray(msg.kinds) ? msg.kinds[i] : undefined;
+          return typeof k === 'string' && KINDS.has(k) ? k : kindOfSource(name);
+        });
         p.pending = [];
         p.library = 'uploading';
         p.stage = undefined;
@@ -395,6 +408,7 @@ export class Lobby extends DurableObject<Env> {
           ...this.who(id),
           tracks: p.tracks.length,
           sources: p.sources.length,
+          perKind: this.countKinds(p),
           skipped: p.skipped,
           tookMs: p.libStartedAt ? Date.now() - p.libStartedAt : undefined,
           poolSize: this.index.groups.length,
@@ -403,9 +417,26 @@ export class Lobby extends DurableObject<Env> {
       case 'settings':
         if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can change settings');
         if (this.phase !== 'lobby' && this.phase !== 'finished') return;
+      {
+        const before = this.settings.sources.join();
         this.settings = mergeSettings(this.settings, msg.settings);
-        this.log('settings_changed', { settings: this.settings });
+        if (this.settings.sources.join() !== before) this.rebuildIndex();
+        this.log('settings_changed', { settings: this.settings, poolSize: this.index.groups.length });
         break;
+      }
+      case 'peek_top': {
+        // Debug view: another player's Spotify top tracks.
+        const target = this.players.get(String(msg.id));
+        if (!target || !p.ws) return;
+        const best = (t: TrackIn) => Math.min(t.tr?.s ?? 99, t.tr?.m ?? 99, t.tr?.l ?? 99);
+        const tracks: TopTrack[] = target.tracks
+          .filter((t) => t.tr)
+          .sort((a, b) => best(a) - best(b))
+          .slice(0, 150)
+          .map((t) => ({ id: t.i, name: t.n, artists: t.a.map((a) => a[1]), album: t.al, image: t.im, ranks: t.tr! }));
+        this.send(p.ws, { t: 'top_tracks', id: target.id, tracks });
+        return;
+      }
       case 'start':
         if (!isHost) return this.sendTo(p, 'not_host', 'Only the host can start the game');
         if (this.phase !== 'lobby' && this.phase !== 'finished') return;
@@ -462,11 +493,28 @@ export class Lobby extends DurableObject<Env> {
 
   // ───────────────────────────── game flow ─────────────────────────────
 
+  /** Rebuilds the song pool from all libraries, keeping only sources of the enabled kinds. */
   private rebuildIndex() {
-    const libs = new Map(
-      [...this.players.values()].filter((p) => p.tracks.length).map((p) => [p.id, { sources: p.sources, tracks: p.tracks }]),
-    );
+    const enabled = new Set(this.settings.sources);
+    const libs = new Map<string, { sources: string[]; tracks: TrackIn[] }>();
+    for (const p of this.players.values()) {
+      if (!p.tracks.length) continue;
+      const tracks: TrackIn[] = [];
+      for (const t of p.tracks) {
+        const src = t.src.filter((s) => enabled.has(p.kinds[s] ?? kindOfSource(p.sources[s] ?? '')));
+        if (src.length) tracks.push(src.length === t.src.length ? t : { ...t, src });
+      }
+      if (tracks.length) libs.set(p.id, { sources: p.sources, tracks });
+    }
     this.index = buildIndex(libs);
+  }
+
+  private countKinds(p: Player): Record<string, number> {
+    const counts: Record<string, number> = {};
+    for (const t of p.tracks) {
+      for (const k of new Set(t.src.map((s) => p.kinds[s]))) counts[k] = (counts[k] ?? 0) + 1;
+    }
+    return counts;
   }
 
   private isPlayed(g: SongGroup) {
@@ -637,6 +685,7 @@ export class Lobby extends DurableObject<Env> {
           total: p.total,
           stage: p.library === 'loading' ? p.stage : undefined,
           skipped: p.skipped || undefined,
+          hasTop: p.library === 'ready' ? p.tracks.some((t) => t.tr) : undefined,
         })),
       round: r && {
         number: r.number,
@@ -696,6 +745,10 @@ function mergeSettings(cur: Settings, patch: Partial<Settings> | undefined): Set
   const next = { ...cur };
   if (!patch || typeof patch !== 'object') return next;
   if (patch.mode === 'rounds' || patch.mode === 'score') next.mode = patch.mode;
+  if (Array.isArray(patch.sources)) {
+    const wanted = new Set<unknown>(patch.sources);
+    next.sources = SOURCE_KINDS.map((k) => k.kind).filter((k) => wanted.has(k));
+  }
   for (const key of Object.keys(SETTINGS_LIMITS) as (keyof typeof SETTINGS_LIMITS)[]) {
     const v = Number(patch[key]);
     if (patch[key] === undefined || !Number.isFinite(v)) continue;
