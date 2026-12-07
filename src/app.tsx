@@ -88,7 +88,7 @@ export function App() {
     if (!hasRequiredScopes()) {
       setSession({
         status: 'loggedOut',
-        error: 'The game needs one more Spotify permission (your top songs). Please connect Spotify again.',
+        error: 'Please reconnect Spotify (new permission).',
       });
       return;
     }
@@ -177,7 +177,7 @@ export function App() {
         </main>
 
         <footer class="footer footer-center p-4 text-xs text-base-content/50">
-          <p>Not affiliated with Spotify. Uses the Spotify Web API — every player plays on their own Spotify device.</p>
+          <p>Not affiliated with Spotify.</p>
         </footer>
       </div>
     </ToastProvider>

@@ -153,13 +153,13 @@ function SettingsCard({ view, isHost, send }: PanelProps) {
         </fieldset>
         <div class="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
           {s.mode === 'rounds' ? (
-            <NumberSetting label="Rounds" hint="songs to play" field="rounds" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Rounds" field="rounds" settings={s} disabled={disabled} onCommit={update} />
           ) : (
-            <NumberSetting label="Target score" hint="first to reach it wins" field="targetScore" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Target score" field="targetScore" settings={s} disabled={disabled} onCommit={update} />
           )}
-          <NumberSetting label="Correct guess" hint="points per right person" field="correctPoints" settings={s} disabled={disabled} onCommit={update} />
-          <NumberSetting label="Wrong guess" hint="points subtracted" field="wrongPoints" settings={s} disabled={disabled} onCommit={update} />
-          <NumberSetting label="Vote time" hint="seconds" field="voteSeconds" settings={s} disabled={disabled} onCommit={update} />
+          <NumberSetting label="Correct guess" field="correctPoints" settings={s} disabled={disabled} onCommit={update} />
+          <NumberSetting label="Wrong guess (−)" field="wrongPoints" settings={s} disabled={disabled} onCommit={update} />
+          <NumberSetting label="Vote time (s)" field="voteSeconds" settings={s} disabled={disabled} onCommit={update} />
         </div>
         <SourceToggles view={view} disabled={disabled} onChange={(sources) => update({ sources })} />
       </div>
@@ -192,7 +192,7 @@ function SourceToggles({ view, disabled, onChange }: { view: LobbyView; disabled
               />
               <span class="flex min-w-0 flex-col">
                 <span class="text-sm">{label}</span>
-                <span class="text-xs text-base-content/50">{hint}</span>
+                {hint && <span class="text-xs text-base-content/50">{hint}</span>}
               </span>
             </label>
           );
@@ -200,7 +200,7 @@ function SourceToggles({ view, disabled, onChange }: { view: LobbyView; disabled
       </div>
       {topOn && noTop.length > 0 && (
         <p class="label text-warning">
-          No top songs from {noTop.map((p) => p.name).join(', ')} – they need to reload the page and reconnect Spotify.
+          No top songs from {noTop.map((p) => p.name).join(', ')} (reload needed)
         </p>
       )}
     </fieldset>
@@ -242,7 +242,6 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
             <div class="stat">
               <div class="stat-title">Songs in the pool</div>
               <div class="stat-value">{view.poolSize.toLocaleString()}</div>
-              <div class="stat-desc">unique songs, versions merged</div>
             </div>
             <div class="stat">
               <div class="stat-title">Game length</div>
@@ -251,7 +250,6 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
             </div>
           </div>
           <div class="card-actions items-center justify-end">
-            {loading.length > 0 && <span class="text-sm text-base-content/60">Players still loading join the pool when done.</span>}
             {isHost ? (
               <div class="aura aura-glow text-primary">
                 <button class="btn btn-primary btn-lg" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
@@ -411,8 +409,8 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
         <TrackCard track={r.track} label={roundLabel(view, r.number)} aside={<Timer left={left} total={total} />} />
 
         <div>
-          <h3 class="text-lg font-semibold">Who has this song saved?</h3>
-          <p class="mb-3 text-sm text-base-content/60">Select everyone you think has it. You can include yourself.</p>
+          <h3 class="mb-3 text-lg font-semibold">Who has this song saved?</h3>
+
           <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {view.players.map((p) => {
               const on = selected.includes(p.id);
@@ -458,7 +456,6 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
             </button>
           )}
         </div>
-        {!r.myLocked && <p class="-mt-3 text-xs text-base-content/50">Your selection counts when the time runs out, even without locking in.</p>}
       </div>
     </div>
   );

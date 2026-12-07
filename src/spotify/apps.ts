@@ -17,6 +17,11 @@ export function getAppChoice(): AppChoice {
   return { kind: 'builtin', clientId: BUILT_IN_APPS[0].clientId };
 }
 
+/** Whether this browser already picked an app (returning visitor). */
+export function hasAppChoice(): boolean {
+  return load<AppChoice>(CHOICE_KEY) !== null;
+}
+
 export function setAppChoice(choice: AppChoice) {
   save(CHOICE_KEY, choice);
 }

@@ -33,14 +33,14 @@ export interface TopRanks {
 /** Kind of library source; the host decides which kinds count. */
 export type SourceKind = 'liked' | 'album' | 'playlist' | 'collab' | 'top_short' | 'top_medium' | 'top_long';
 
-export const SOURCE_KINDS: { kind: SourceKind; label: string; hint: string }[] = [
-  { kind: 'liked', label: 'Liked Songs', hint: 'saved with the heart' },
-  { kind: 'album', label: 'Saved albums', hint: 'every track of a saved album' },
-  { kind: 'playlist', label: 'Own playlists', hint: 'playlists you created' },
-  { kind: 'collab', label: 'Collaborative playlists', hint: 'only songs you added yourself' },
-  { kind: 'top_short', label: 'Top songs · 4 weeks', hint: 'your 50 most played' },
-  { kind: 'top_medium', label: 'Top songs · 6 months', hint: 'your 50 most played' },
-  { kind: 'top_long', label: 'Top songs · 1 year', hint: 'your 50 most played' },
+export const SOURCE_KINDS: { kind: SourceKind; label: string; hint?: string }[] = [
+  { kind: 'liked', label: 'Liked Songs' },
+  { kind: 'album', label: 'Saved albums' },
+  { kind: 'playlist', label: 'Own playlists' },
+  { kind: 'collab', label: 'Collaborative playlists', hint: 'only songs you added' },
+  { kind: 'top_short', label: 'Top songs · 4 weeks' },
+  { kind: 'top_medium', label: 'Top songs · 6 months' },
+  { kind: 'top_long', label: 'Top songs · 1 year' },
 ];
 
 export const TOP_SOURCE = {
