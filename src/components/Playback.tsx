@@ -101,10 +101,10 @@ export function PlaybackCard({ playback, currentTrackId }: { playback: Playback;
         </select>
         {!devices.length && (
           <p class="text-xs text-base-content/60">
-            Open Spotify on your computer or phone (play and pause any song once), then hit refresh.
+            Open Spotify on a device, then refresh.
           </p>
         )}
-        {missing && <p class="text-xs text-warning">Your saved device is offline. Open Spotify there and refresh.</p>}
+        {missing && <p class="text-xs text-warning">Saved device is offline.</p>}
         {currentTrackId && deviceId && deviceId !== OFF && (
           <button class="btn btn-sm btn-soft" onClick={() => void play(currentTrackId)}>
             <IconPlay class="size-3.5" /> Restart song

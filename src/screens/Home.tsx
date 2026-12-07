@@ -1,8 +1,9 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
 import { BUILT_IN_APPS } from '../../shared/config';
 import type { AccessStatus } from '../../shared/protocol';
-import { openLobby, type Session } from '../app';
-import { Avatar, CopyButton, IconExternal, IconSettings, SpotifyLogo, useToast } from '../components/ui';
+import { navigate, openLobby, type Session } from '../app';
+import { Avatar, CopyButton, IconExternal, SpotifyLogo, useToast } from '../components/ui';
 import { REDIRECT_URI } from '../env';
 import { accessStatus, requestAccess } from '../net/api';
 import { randomLobbyCode } from '../net/lobbyClient';
@@ -10,6 +11,7 @@ import {
   appLabel,
   getAccessRequestToken,
   getAppChoice,
+  hasAppChoice,
   nextBuiltIn,
   setAccessRequestToken,
   setAppChoice,
@@ -23,80 +25,106 @@ interface Props {
   onSessionChange: () => void;
 }
 
+/** How the player gets an app their Spotify account may use. */
+type Method = 'registered' | 'request' | 'own';
+
+const CLIENT_ID_RE = /^[0-9a-f]{32}$/i;
+
 export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
+  const ready = session.status === 'ready';
   const [choice, setChoice] = useState<AppChoice>(getAppChoice);
-  // Not registered on the chosen app: open the access request form right away.
-  const [showSetup, setShowSetup] = useState(session.status === 'notRegistered');
-  const [code, setCode] = useState(joinCode ?? '');
+  const [method, setMethod] = useState<Method>(() => {
+    if (getAccessRequestToken()) return 'request';
+    if (choice.kind === 'custom') return 'own';
+    // Refused on the last built-in app: requesting access is the way forward.
+    if (session.status === 'notRegistered' && !nextBuiltIn(choice.clientId)) return 'request';
+    return 'registered';
+  });
+  // Returning visitors see a one-line summary of their choice; new visitors pick first.
+  const [editing, setEditing] = useState(
+    () => !(hasAppChoice() || loggedInClientId()) || session.status === 'notRegistered' || !!getAccessRequestToken(),
+  );
+  const [ownId, setOwnId] = useState(choice.kind === 'custom' ? choice.clientId : '');
   const [connecting, setConnecting] = useState(false);
+
   const access = useAccessRequest((c) => {
     setChoice(c);
+    setMethod('registered');
+    setEditing(false);
     if (loggedInClientId() !== c.clientId) {
       logout();
       onSessionChange();
     }
   });
 
-  const changeChoice = (c: AppChoice) => {
+  const choose = (c: AppChoice) => {
     setAppChoice(c);
     setChoice(c);
-    logout();
-    onSessionChange();
   };
 
-  const connect = async (clientId = choice.clientId) => {
+  const pickMethod = (m: Method) => {
+    setMethod(m);
+    // Leaving "own app" switches back to the built-in apps.
+    if (m === 'registered' && choice.kind === 'custom') choose({ kind: 'builtin', clientId: BUILT_IN_APPS[0].clientId });
+  };
+
+  const connect = async (clientId: string) => {
     setConnecting(true);
     await beginLogin(clientId, joinCode ? `?lobby=${joinCode}` : location.search);
+  };
+
+  const ownValid = CLIENT_ID_RE.test(ownId);
+  const pending = access.status?.status === 'pending';
+  const canConnect = method === 'registered' || (method === 'own' && ownValid);
+
+  const onConnect = () => {
+    if (method === 'own') {
+      if (!ownValid) return;
+      choose({ kind: 'custom', clientId: ownId });
+      void connect(ownId);
+    } else if (method === 'registered') {
+      void connect(choice.clientId);
+    }
   };
 
   const tryNextApp = () => {
     const next = nextBuiltIn(choice.clientId);
     if (!next) return;
-    const c: AppChoice = { kind: 'builtin', clientId: next };
-    setAppChoice(c);
-    setChoice(c);
+    choose({ kind: 'builtin', clientId: next });
     logout();
     void connect(next);
   };
 
-  const join = (e: Event) => {
-    e.preventDefault();
-    const c = code.trim().toUpperCase();
-    if (/^[A-Z0-9]{4,8}$/.test(c)) openLobby(c, false);
-  };
-
-  const ready = session.status === 'ready';
+  const connectLabel =
+    method === 'request' ? (pending ? 'Waiting for access…' : 'Request access first') : method === 'own' && !ownValid ? 'Paste your Client ID first' : 'Connect with Spotify';
 
   return (
     <div class="mx-auto flex max-w-lg flex-col gap-6 py-4">
       <div class="hero">
         <div class="hero-content flex-col px-0 text-center">
-          <h1 class="title-gradient pb-1 text-5xl font-black tracking-tight sm:text-6xl">
-            Whose Song?
-          </h1>
+          <h1 class="title-gradient pb-1 text-5xl font-black tracking-tight sm:text-6xl">Whose Song?</h1>
           <p class="max-w-md text-base-content/70">
-            Everyone connects Spotify. Random songs from your libraries play — guess who has them saved.
+            Songs from everyone's Spotify library. Guess whose they are.
           </p>
           <ul class="steps mt-2 w-full text-sm">
             <li class={`step ${ready ? 'step-neutral' : 'step-primary'}`}>Connect Spotify</li>
-            <li class={`step ${ready ? 'step-primary' : ''}`}>Create or join</li>
+            <li class={`step ${ready ? 'step-primary' : ''}`}>{joinCode ? 'Join lobby' : 'Create or join'}</li>
             <li class="step">Guess!</li>
           </ul>
         </div>
       </div>
 
-      {access.status?.status === 'pending' && (
+      {joinCode && !ready && (
         <div role="alert" class="alert alert-info alert-soft">
           <span>
-            Access requested for <b>{access.status.name}</b>. Waiting for the admin to add you to{' '}
-            <b>{BUILT_IN_APPS[access.status.appIndex ?? 0]?.label ?? 'an app'}</b>. This page updates automatically.
+            Invited to lobby <b class="font-mono tracking-widest">{joinCode}</b>
           </span>
         </div>
       )}
 
       <div class="card card-border bg-base-100">
         <div class="card-body gap-4">
-          {session.status === 'ready' ? (
+          {ready ? (
             <div class="flex items-center gap-3">
               <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
               <div class="min-w-0 flex-1">
@@ -104,7 +132,7 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
                 <div class="truncate text-lg font-semibold">{session.profile.name}</div>
               </div>
               <span class="badge badge-success badge-soft">
-                <SpotifyLogo class="size-3.5" /> Spotify
+                <SpotifyLogo class="size-3.5" /> {appLabel(choice)}
               </span>
             </div>
           ) : (
@@ -112,14 +140,11 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
               {session.status === 'notRegistered' && (
                 <div role="alert" class="alert alert-warning alert-soft flex-col items-start">
                   <span>
-                    Your Spotify account isn't registered for <b>{appLabel(choice)}</b> yet.{' '}
-                    {choice.kind === 'builtin' && nextBuiltIn(choice.clientId)
-                      ? 'If the admin added you to another app, try the next one. Otherwise request access below.'
-                      : 'Request access below or use your own Spotify app.'}
+                    Not registered for <b>{appLabel(choice)}</b> yet.
                   </span>
                   {choice.kind === 'builtin' && nextBuiltIn(choice.clientId) && (
                     <button class="btn btn-sm" onClick={tryNextApp}>
-                      Try next app
+                      Try {appLabel({ kind: 'builtin', clientId: nextBuiltIn(choice.clientId)! })}
                     </button>
                   )}
                 </div>
@@ -129,58 +154,88 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
                   <span>{session.error}</span>
                 </div>
               )}
-              <button class="btn btn-success btn-lg" disabled={connecting} onClick={() => void connect()}>
-                {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
-                Connect with Spotify
-              </button>
-              <p class="text-xs text-base-content/60">
-                Needs Spotify Premium. We read your liked songs, saved albums and your own/collaborative playlists, and
-                start songs on the device you pick.
-              </p>
-            </>
-          )}
 
-          <div class="flex items-center justify-between gap-2 text-sm">
-            <span class="text-base-content/60">
-              Spotify app: <b class="text-base-content">{appLabel(choice)}</b>
-            </span>
-            <button class="btn btn-ghost btn-xs" onClick={() => setShowSetup((s) => !s)}>
-              <IconSettings class="size-4" /> {showSetup ? 'Hide' : 'Change'}
-            </button>
-          </div>
-          {showSetup && (
-            <AppSetup
-              key={session.status}
-              choice={choice}
-              onChoice={changeChoice}
-              access={access}
-              initialTab={session.status === 'notRegistered' && choice.kind === 'builtin' ? 'request' : undefined}
-            />
+              <StepTitle n={1}>How do you connect?</StepTitle>
+              {editing ? (
+                <MethodPicker
+                  method={method}
+                  onMethod={pickMethod}
+                  choice={choice}
+                  onChoice={choose}
+                  access={access}
+                  ownId={ownId}
+                  onOwnId={setOwnId}
+                />
+              ) : (
+                <div class="flex items-center justify-between gap-2 rounded-box bg-base-200 px-3 py-2 text-sm">
+                  <span>
+                    Using <b>{appLabel(choice)}</b>
+                  </span>
+                  <button class="btn btn-ghost btn-xs" onClick={() => setEditing(true)}>
+                    Change
+                  </button>
+                </div>
+              )}
+
+              <StepTitle n={2}>Connect</StepTitle>
+              <button class="btn btn-success btn-lg" disabled={connecting || !canConnect} onClick={onConnect}>
+                {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
+                {connectLabel}
+              </button>
+              <p class="text-xs text-base-content/60">Requires Spotify Premium.</p>
+            </>
           )}
         </div>
       </div>
 
-      <div class={`card card-border bg-base-100 ${ready ? '' : 'pointer-events-none opacity-50'}`} aria-disabled={!ready}>
-        <div class="card-body gap-4">
-          <h2 class="card-title">Play</h2>
-          <form onSubmit={join} class="join w-full">
-            <input
-              class="input join-item flex-1 font-mono uppercase tracking-widest"
-              placeholder="Lobby code"
-              maxLength={8}
-              value={code}
-              onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-              disabled={!ready}
-            />
-            <button class="btn join-item" disabled={!ready || code.length < 4}>
-              Join
-            </button>
-          </form>
-          <div class="divider my-0 text-xs text-base-content/50">or</div>
-          <button class="btn btn-primary" disabled={!ready} onClick={() => openLobby(randomLobbyCode(), true)}>
-            Create a new lobby
+      {joinCode ? (
+        <button class="btn btn-ghost btn-sm self-center" onClick={() => navigate('./')}>
+          Not invited? Go to the start page
+        </button>
+      ) : (
+        <PlayCard ready={ready} />
+      )}
+    </div>
+  );
+}
+
+function StepTitle({ n, children }: { n: number; children: ComponentChildren }) {
+  return (
+    <h2 class="flex items-center gap-2 font-semibold">
+      <span class="badge badge-primary badge-sm size-6 rounded-full p-0">{n}</span>
+      {children}
+    </h2>
+  );
+}
+
+function PlayCard({ ready }: { ready: boolean }) {
+  const [code, setCode] = useState('');
+  const join = (e: Event) => {
+    e.preventDefault();
+    const c = code.trim().toUpperCase();
+    if (/^[A-Z0-9]{4,8}$/.test(c)) openLobby(c, false);
+  };
+  return (
+    <div class={`card card-border bg-base-100 ${ready ? '' : 'pointer-events-none opacity-50'}`} aria-disabled={!ready}>
+      <div class="card-body gap-4">
+        <h2 class="card-title">Play</h2>
+        <form onSubmit={join} class="join w-full">
+          <input
+            class="input join-item flex-1 font-mono uppercase tracking-widest"
+            placeholder="Lobby code"
+            maxLength={8}
+            value={code}
+            onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+            disabled={!ready}
+          />
+          <button class="btn join-item" disabled={!ready || code.length < 4}>
+            Join
           </button>
-        </div>
+        </form>
+        <div class="divider my-0 text-xs text-base-content/50">or</div>
+        <button class="btn btn-primary" disabled={!ready} onClick={() => openLobby(randomLobbyCode(), true)}>
+          Create a new lobby
+        </button>
       </div>
     </div>
   );
@@ -250,74 +305,94 @@ function useAccessRequest(onActive: (c: AppChoice) => void): AccessState {
   };
 }
 
-// ───────────────────────────── app setup ─────────────────────────────
+// ───────────────────────────── connection method ─────────────────────────────
 
-type SetupTab = 'registered' | 'request' | 'own';
+const METHODS: { id: Method; title: string }[] = [
+  { id: 'registered', title: "I've been added" },
+  { id: 'request', title: 'Request access' },
+  { id: 'own', title: 'Own Spotify app' },
+];
 
-function AppSetup({
+function MethodPicker({
+  method,
+  onMethod,
   choice,
   onChoice,
   access,
-  initialTab,
+  ownId,
+  onOwnId,
 }: {
+  method: Method;
+  onMethod: (m: Method) => void;
   choice: AppChoice;
   onChoice: (c: AppChoice) => void;
   access: AccessState;
-  initialTab?: SetupTab;
+  ownId: string;
+  onOwnId: (id: string) => void;
 }) {
-  const [tab, setTab] = useState<SetupTab>(initialTab ?? (choice.kind === 'custom' ? 'own' : 'registered'));
   return (
-    <div class="rounded-box border border-base-300 p-3">
-      <div role="tablist" class="tabs tabs-box tabs-sm mb-3">
-        <button role="tab" class={`tab ${tab === 'registered' ? 'tab-active' : ''}`} onClick={() => setTab('registered')}>
-          I'm registered
-        </button>
-        <button role="tab" class={`tab ${tab === 'request' ? 'tab-active' : ''}`} onClick={() => setTab('request')}>
-          Request access
-        </button>
-        <button role="tab" class={`tab ${tab === 'own' ? 'tab-active' : ''}`} onClick={() => setTab('own')}>
-          Own app
-        </button>
-      </div>
-      {tab === 'registered' && <RegisteredTab choice={choice} onChoice={onChoice} />}
-      {tab === 'request' && <RequestTab access={access} />}
-      {tab === 'own' && <OwnAppTab choice={choice} onChoice={onChoice} />}
+    <div class="flex flex-col gap-2">
+      {METHODS.map((m) => {
+        const active = method === m.id;
+        return (
+          <div key={m.id} class={`rounded-box border ${active ? 'border-primary bg-primary/5' : 'border-base-300'}`}>
+            <label class="flex cursor-pointer items-center gap-3 p-3">
+              <input
+                type="radio"
+                name="connect-method"
+                class="radio radio-sm radio-primary"
+                checked={active}
+                onChange={() => onMethod(m.id)}
+              />
+              <span class="font-medium">{m.title}</span>
+            </label>
+            {active && (
+              <div class="px-3 pb-3 pl-10">
+                {m.id === 'registered' && <RegisteredApps choice={choice} onChoice={onChoice} />}
+                {m.id === 'request' && <RequestForm access={access} />}
+                {m.id === 'own' && <OwnAppSetup id={ownId} onId={onOwnId} />}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }
 
-function RegisteredTab({ choice, onChoice }: { choice: AppChoice; onChoice: (c: AppChoice) => void }) {
+function RegisteredApps({ choice, onChoice }: { choice: AppChoice; onChoice: (c: AppChoice) => void }) {
   return (
-    <div class="flex flex-col gap-2 text-sm">
-      <p class="text-base-content/70">Pick the app the admin added you to. If you don't know, just try them in order.</p>
-      {BUILT_IN_APPS.map((a) => (
-        <label key={a.clientId} class="flex cursor-pointer items-center gap-3 rounded-btn p-1 hover:bg-base-200">
+    <div class="text-sm">
+      <div class="join">
+        {BUILT_IN_APPS.map((a) => (
           <input
+            key={a.clientId}
             type="radio"
-            name="app"
-            class="radio radio-sm radio-primary"
+            name="builtin-app"
+            class="btn btn-sm join-item"
+            aria-label={a.label}
             checked={choice.kind === 'builtin' && choice.clientId === a.clientId}
             onChange={() => onChoice({ kind: 'builtin', clientId: a.clientId })}
           />
-          {a.label}
-        </label>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
-function RequestTab({ access }: { access: AccessState }) {
+function RequestForm({ access }: { access: AccessState }) {
   const toast = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [busy, setBusy] = useState(false);
 
   if (access.status?.status === 'pending') {
+    const app = BUILT_IN_APPS[access.status.appIndex ?? 0]?.label ?? 'an app';
     return (
       <div class="flex flex-col gap-2 text-sm">
-        <p>
-          Request sent. Once the admin has added you, this page switches to the right app automatically and you can
-          connect.
+        <p class="flex items-center gap-2">
+          <span class="loading loading-dots loading-xs" />
+          Waiting for the admin to add you to <b>{app}</b>
         </p>
         <button class="btn btn-ghost btn-xs self-start" onClick={access.clear}>
           Cancel request
@@ -341,10 +416,6 @@ function RequestTab({ access }: { access: AccessState }) {
 
   return (
     <form class="flex flex-col gap-2 text-sm" onSubmit={submit}>
-      <p class="text-base-content/70">
-        Spotify only lets registered accounts use an app. Send your details and the admin adds you (your e-mail is
-        deleted again afterwards).
-      </p>
       <input class="input input-sm w-full" placeholder="Your name" required maxLength={40} value={name} onInput={(e) => setName(e.currentTarget.value)} />
       <input
         class="input input-sm w-full"
@@ -355,59 +426,47 @@ function RequestTab({ access }: { access: AccessState }) {
         onInput={(e) => setEmail(e.currentTarget.value)}
       />
       <button class="btn btn-primary btn-sm self-start" disabled={busy}>
-        {busy && <span class="loading loading-spinner loading-xs" />} Request access
+        {busy && <span class="loading loading-spinner loading-xs" />} Send request
       </button>
     </form>
   );
 }
 
-function OwnAppTab({ choice, onChoice }: { choice: AppChoice; onChoice: (c: AppChoice) => void }) {
-  const [id, setId] = useState(choice.kind === 'custom' ? choice.clientId : '');
-  const valid = /^[0-9a-f]{32}$/i.test(id.trim());
+function OwnAppSetup({ id, onId }: { id: string; onId: (id: string) => void }) {
+  const valid = CLIENT_ID_RE.test(id);
   return (
     <div class="flex flex-col gap-3 text-sm">
-      <p class="text-base-content/70">No waiting: create your own free Spotify app (takes ~3 minutes, needs Premium).</p>
       <ol class="list-decimal space-y-1.5 pl-5">
         <li>
           Open the{' '}
           <a class="link link-primary" href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">
             Spotify Developer Dashboard <IconExternal class="inline size-3" />
           </a>{' '}
-          and log in. Accept the terms if asked.
+and log in.
         </li>
         <li>
-          Click <b>Create app</b>. Any name and description.
+<b>Create app</b> (any name and description).
         </li>
         <li>
-          Add this <b>Redirect URI</b> and click <b>Add</b>:
+Add this <b>Redirect URI</b>:
           <div class="join mt-1 w-full">
             <input class="input input-sm join-item flex-1 font-mono text-xs" readOnly value={REDIRECT_URI} />
             <CopyButton text={REDIRECT_URI} class="btn btn-sm join-item" />
           </div>
         </li>
         <li>
-          Tick <b>Web API</b>, accept the terms and <b>Save</b>.
+Tick <b>Web API</b> and <b>Save</b>.
         </li>
         <li>
-          Copy the <b>Client ID</b> (not the secret) and paste it here:
+Paste the <b>Client ID</b> (not the secret):
         </li>
       </ol>
-      <div class="join w-full">
-        <input
-          class="input input-sm join-item flex-1 font-mono"
-          placeholder="Client ID"
-          value={id}
-          onInput={(e) => setId(e.currentTarget.value.trim())}
-        />
-        <button class="btn btn-primary btn-sm join-item" disabled={!valid} onClick={() => onChoice({ kind: 'custom', clientId: id.trim() })}>
-          Use
-        </button>
-      </div>
-      {choice.kind === 'custom' && (
-        <button class="btn btn-ghost btn-xs self-start" onClick={() => onChoice({ kind: 'builtin', clientId: BUILT_IN_APPS[0].clientId })}>
-          Stop using my own app
-        </button>
-      )}
+      <input
+        class={`input input-sm w-full font-mono ${id && !valid ? 'input-error' : ''}`}
+        placeholder="Client ID"
+        value={id}
+        onInput={(e) => onId(e.currentTarget.value.trim())}
+      />
     </div>
   );
 }
