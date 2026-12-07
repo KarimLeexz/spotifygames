@@ -20,6 +20,41 @@ export interface TrackIn {
   k: string;
   /** Indices into the player's `sources` list (where the track was found) */
   src: number[];
+  /** Rank (1-50) in the player's Spotify top tracks: s = ~4 weeks, m = ~6 months, l = ~1 year */
+  tr?: TopRanks;
+}
+
+export interface TopRanks {
+  s?: number;
+  m?: number;
+  l?: number;
+}
+
+/** Kind of library source; the host decides which kinds count. */
+export type SourceKind = 'liked' | 'album' | 'playlist' | 'collab' | 'top_short' | 'top_medium' | 'top_long';
+
+export const SOURCE_KINDS: { kind: SourceKind; label: string; hint: string }[] = [
+  { kind: 'liked', label: 'Liked Songs', hint: 'saved with the heart' },
+  { kind: 'album', label: 'Saved albums', hint: 'every track of a saved album' },
+  { kind: 'playlist', label: 'Own playlists', hint: 'playlists you created' },
+  { kind: 'collab', label: 'Collaborative playlists', hint: 'only songs you added yourself' },
+  { kind: 'top_short', label: 'Top songs · 4 weeks', hint: 'your 50 most played' },
+  { kind: 'top_medium', label: 'Top songs · 6 months', hint: 'your 50 most played' },
+  { kind: 'top_long', label: 'Top songs · 1 year', hint: 'your 50 most played' },
+];
+
+export const TOP_SOURCE = {
+  top_short: 'Top Songs · 4 weeks',
+  top_medium: 'Top Songs · 6 months',
+  top_long: 'Top Songs · 1 year',
+} as const;
+
+/** Derives the kind from a source name (for clients that don't send kinds). */
+export function kindOfSource(name: string): SourceKind {
+  if (name === 'Liked Songs') return 'liked';
+  if (name.startsWith('Album · ')) return 'album';
+  for (const [kind, label] of Object.entries(TOP_SOURCE)) if (name === label) return kind as SourceKind;
+  return 'playlist';
 }
 
 export type Phase = 'lobby' | 'voting' | 'reveal' | 'finished';
@@ -32,6 +67,8 @@ export interface Settings {
   /** Points subtracted per wrong guess (positive number). */
   wrongPoints: number;
   voteSeconds: number;
+  /** Source kinds whose songs count. */
+  sources: SourceKind[];
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -41,6 +78,7 @@ export const DEFAULT_SETTINGS: Settings = {
   correctPoints: 3,
   wrongPoints: 1,
   voteSeconds: 30,
+  sources: SOURCE_KINDS.map((k) => k.kind),
 };
 
 export const SETTINGS_LIMITS = {
@@ -67,6 +105,8 @@ export interface PublicPlayer {
   stage?: string;
   /** Tracks that could not be loaded (skipped Spotify pages). */
   skipped?: number;
+  /** Library includes Spotify top tracks (missing for outdated clients or permissions). */
+  hasTop?: boolean;
 }
 
 export interface TrackInfo {
@@ -75,6 +115,10 @@ export interface TrackInfo {
   artists: string[];
   album: string;
   image?: string;
+}
+
+export interface TopTrack extends TrackInfo {
+  ranks: TopRanks;
 }
 
 export interface Reveal {
@@ -118,7 +162,7 @@ export type ClientMsg =
   | { t: 'hello'; id: string; secret: string; name: string; avatar?: string; create?: boolean }
   | { t: 'lib_progress'; loaded: number; total: number; stage?: string }
   | { t: 'lib_error'; message: string }
-  | { t: 'lib_begin'; sources: string[]; total: number; skipped?: number }
+  | { t: 'lib_begin'; sources: string[]; kinds?: SourceKind[]; total: number; skipped?: number }
   | { t: 'lib_chunk'; tracks: TrackIn[] }
   | { t: 'lib_end' }
   | { t: 'settings'; settings: Partial<Settings> }
@@ -132,12 +176,15 @@ export type ClientMsg =
   | { t: 'leave' }
   | { t: 'rename'; name: string }
   | { t: 'ping' }
+  /** Debug: request another player's Spotify top tracks. */
+  | { t: 'peek_top'; id: string }
   | { t: 'log'; level: 'info' | 'warn' | 'error'; msg: string; data?: Record<string, unknown> };
 
 export type ServerMsg =
   | { t: 'state'; state: LobbyView }
   | { t: 'play'; round: number; trackId: string }
   | { t: 'error'; code: ErrorCode; message: string }
+  | { t: 'top_tracks'; id: string; tracks: TopTrack[] }
   | { t: 'pong' };
 
 export type ErrorCode =

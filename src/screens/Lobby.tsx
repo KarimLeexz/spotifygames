@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { LobbyView } from '../../shared/protocol';
+import type { LobbyView, TopTrack } from '../../shared/protocol';
+import { TopSongsDialog } from '../components/TopSongsDebug';
 import { navigate, openLobby } from '../app';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, usePlayback } from '../components/Playback';
@@ -27,6 +28,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
   const [conn, setConn] = useState<ConnStatus>('connecting');
   const [libError, setLibError] = useState<string | null>(null);
   const [clockOffset, setClockOffset] = useState(0);
+  const [topView, setTopView] = useState<{ id: string; tracks?: TopTrack[] } | null>(null);
   const clientRef = useRef<LobbyClient | null>(null);
   const uploading = useRef(false);
   const runRef = useRef(0);
@@ -60,6 +62,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
         }
       },
       onPlay: (_round, trackId) => void playbackRef.current.play(trackId),
+      onTopTracks: (id, tracks) => setTopView((cur) => (cur?.id === id ? { id, tracks } : cur)),
       onError: (errCode, message, fatal) => {
         console.warn(`[whose-song] server error ${errCode}: ${message}`);
         if (errCode === 'code_taken') {
@@ -123,7 +126,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
       }
       const epoch = client.epoch;
       if (!client.isOpen) return;
-      client.send({ t: 'lib_begin', sources: lib.sources, total: lib.tracks.length, skipped: lib.skipped });
+      client.send({ t: 'lib_begin', sources: lib.sources, kinds: lib.kinds, total: lib.tracks.length, skipped: lib.skipped });
       for (let i = 0; i < lib.tracks.length; i += CHUNK) {
         if (client.epoch !== epoch) {
           clientLog('warn', 'upload interrupted by reconnect', { sent: i, total: lib.tracks.length });
@@ -209,7 +212,15 @@ export function LobbyScreen({ code, create, profile }: Props) {
       <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section class="min-w-0">{panel}</section>
         <aside class="flex flex-col gap-4">
-          <PlayerList view={view} isHost={isHost} send={send} />
+          <PlayerList
+            view={view}
+            isHost={isHost}
+            send={send}
+            onShowTop={(p) => {
+              setTopView({ id: p.id });
+              send({ t: 'peek_top', id: p.id });
+            }}
+          />
           <PlaybackCard
             playback={playback}
             currentTrackId={view.phase === 'voting' || view.phase === 'reveal' ? view.round?.track.id : undefined}
@@ -224,6 +235,14 @@ export function LobbyScreen({ code, create, profile }: Props) {
           )}
         </aside>
       </div>
+      {topView && view.players.some((p) => p.id === topView.id) && (
+        <TopSongsDialog
+          key={topView.id}
+          player={view.players.find((p) => p.id === topView.id)!}
+          tracks={topView.tracks}
+          onClose={() => setTopView(null)}
+        />
+      )}
     </div>
   );
 }

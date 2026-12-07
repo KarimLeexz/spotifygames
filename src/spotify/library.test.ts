@@ -57,4 +57,65 @@ describe('fetchLibrary', () => {
     vi.stubGlobal('fetch', fakeSpotify(200, [50, 100]));
     await expect(fetchLibrary(me, () => {})).rejects.toThrow('boom');
   });
+
+  it('drops unplayable tracks, keeps only own additions in collab playlists, records top ranks', async () => {
+    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    const page = (items: unknown[]) => json({ items, total: items.length, next: null });
+    const urls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        urls.push(url);
+        const u = new URL(url);
+        if (u.pathname === '/v1/me/tracks') {
+          if (u.searchParams.get('limit') === '1') return json({ items: [], total: 2 });
+          return page([{ track: track(1) }, { track: { ...track(2), is_playable: false } }]);
+        }
+        if (u.pathname === '/v1/me/playlists') {
+          return page([
+            { id: 'own', name: 'Mine', collaborative: false, owner: { id: 'me' }, items: { total: 1 } },
+            { id: 'col', name: 'Shared', collaborative: true, owner: { id: 'friend' }, items: { total: 2 } },
+            { id: 'fol', name: 'Followed', collaborative: false, owner: { id: 'friend' }, items: { total: 1 } },
+          ]);
+        }
+        if (u.pathname === '/v1/playlists/own/items') return page([{ item: track(3), added_by: { id: 'friend' } }]);
+        if (u.pathname === '/v1/playlists/col/items') {
+          return page([
+            { item: track(4), added_by: { id: 'me' } },
+            { item: track(5), added_by: { id: 'friend' } },
+          ]);
+        }
+        if (u.pathname === '/v1/me/top/tracks') {
+          const range = u.searchParams.get('time_range');
+          return page(range === 'short_term' ? [track(6), track(1)] : range === 'long_term' ? [track(1)] : []);
+        }
+        return page([]);
+      }),
+    );
+    const lib = await fetchLibrary(me, () => {});
+    const ids = lib.tracks.map((t) => t.i).sort();
+    expect(ids).toEqual(['t1', 't3', 't4', 't6']);
+    const t1 = lib.tracks.find((t) => t.i === 't1')!;
+    expect(t1.tr).toEqual({ s: 2, l: 1 });
+    expect(t1.src.map((s) => lib.kinds[s]).sort()).toEqual(['liked', 'top_long', 'top_short']);
+    const t4 = lib.tracks.find((t) => t.i === 't4')!;
+    expect(lib.kinds[t4.src[0]]).toBe('collab');
+    expect(lib.hasTop).toBe(true);
+    expect(urls.filter((x) => !x.includes('/me/playlists')).every((x) => x.includes('market=from_token'))).toBe(true);
+  });
+
+  it('still loads when top tracks are not permitted', async () => {
+    const base = fakeSpotify(3, []);
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) =>
+        url.includes('/me/top/')
+          ? new Response(JSON.stringify({ error: { status: 403, message: 'Insufficient client scope' } }), { status: 403 })
+          : base(url),
+      ),
+    );
+    const lib = await fetchLibrary(me, () => {});
+    expect(lib.tracks).toHaveLength(3);
+    expect(lib.hasTop).toBe(false);
+  });
 });

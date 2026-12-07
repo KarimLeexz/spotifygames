@@ -1,8 +1,16 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useState } from 'preact/hooks';
-import { SETTINGS_LIMITS, type ClientMsg, type LobbyView, type PublicPlayer, type Settings, type TrackInfo } from '../../shared/protocol';
+import {
+  SETTINGS_LIMITS,
+  SOURCE_KINDS,
+  type ClientMsg,
+  type LobbyView,
+  type PublicPlayer,
+  type Settings,
+  type TrackInfo,
+} from '../../shared/protocol';
 import { spotify } from '../spotify/api';
-import { Avatar, IconCheck, IconDisc, IconHeart, IconList, IconMusic, IconX } from './ui';
+import { Avatar, IconCheck, IconCrown, IconDisc, IconHeart, IconList, IconMusic, IconX } from './ui';
 
 interface PanelProps {
   view: LobbyView;
@@ -45,6 +53,7 @@ export function SourceList({ sources }: { sources: string[] }) {
   const liked = sources.includes('Liked Songs');
   const albums = sources.filter((s) => s.startsWith('Album · ')).map((s) => s.slice(8));
   const playlists = sources.filter((s) => s.startsWith('Playlist · ')).map((s) => s.slice(11));
+  const top = sources.filter((s) => s.startsWith('Top Songs · ')).map((s) => s.slice(12));
   return (
     <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
       {liked && (
@@ -52,6 +61,7 @@ export function SourceList({ sources }: { sources: string[] }) {
           <IconHeart class="size-3" /> Liked Songs
         </span>
       )}
+      <PillGroup label="Top songs" icon={<IconCrown class="size-3.5" />} items={top} color="badge-warning" />
       <PillGroup label={albums.length > 1 ? 'Albums' : 'Album'} icon={<IconDisc class="size-3.5" />} items={albums} color="badge-accent" />
       <PillGroup
         label={playlists.length > 1 ? 'Playlists' : 'Playlist'}
@@ -151,8 +161,49 @@ function SettingsCard({ view, isHost, send }: PanelProps) {
           <NumberSetting label="Wrong guess" hint="points subtracted" field="wrongPoints" settings={s} disabled={disabled} onCommit={update} />
           <NumberSetting label="Vote time" hint="seconds" field="voteSeconds" settings={s} disabled={disabled} onCommit={update} />
         </div>
+        <SourceToggles view={view} disabled={disabled} onChange={(sources) => update({ sources })} />
       </div>
     </div>
+  );
+}
+
+/** Which parts of everyone's library count for the game. */
+function SourceToggles({ view, disabled, onChange }: { view: LobbyView; disabled: boolean; onChange: (sources: Settings['sources']) => void }) {
+  const enabled = view.settings.sources;
+  const topOn = enabled.some((k) => k.startsWith('top_'));
+  const noTop = view.players.filter((p) => p.library === 'ready' && p.hasTop === false);
+  return (
+    <fieldset class="fieldset">
+      <legend class="fieldset-legend">Songs that count</legend>
+      <div class="grid gap-2 sm:grid-cols-2">
+        {SOURCE_KINDS.map(({ kind, label, hint }) => {
+          const on = enabled.includes(kind);
+          return (
+            <label
+              key={kind}
+              class={`flex items-center gap-3 rounded-box border border-base-300 px-3 py-2 ${disabled ? '' : 'cursor-pointer hover:bg-base-200'}`}
+            >
+              <input
+                type="checkbox"
+                class="toggle toggle-primary toggle-sm"
+                checked={on}
+                disabled={disabled || (on && enabled.length === 1)}
+                onChange={() => onChange(on ? enabled.filter((k) => k !== kind) : [...enabled, kind])}
+              />
+              <span class="flex min-w-0 flex-col">
+                <span class="text-sm">{label}</span>
+                <span class="text-xs text-base-content/50">{hint}</span>
+              </span>
+            </label>
+          );
+        })}
+      </div>
+      {topOn && noTop.length > 0 && (
+        <p class="label text-warning">
+          No top songs from {noTop.map((p) => p.name).join(', ')} – they need to reload the page and reconnect Spotify.
+        </p>
+      )}
+    </fieldset>
   );
 }
 

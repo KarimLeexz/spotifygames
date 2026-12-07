@@ -1,4 +1,4 @@
-import type { ClientMsg, ErrorCode, LobbyView, ServerMsg } from '../../shared/protocol';
+import type { ClientMsg, ErrorCode, LobbyView, ServerMsg, TopTrack } from '../../shared/protocol';
 import { WS_URL } from '../env';
 import type { PlayerIdentity } from '../storage';
 
@@ -11,6 +11,7 @@ export interface LobbyHandlers {
   onPlay(round: number, trackId: string): void;
   onError(code: ErrorCode, message: string, fatal: boolean): void;
   onStatus(status: ConnStatus): void;
+  onTopTracks?(playerId: string, tracks: TopTrack[]): void;
 }
 
 /** WebSocket connection to a lobby with automatic reconnect and keep-alive. */
@@ -75,6 +76,7 @@ export class LobbyClient {
         this.create = false;
         this.handlers.onState(msg.state);
       } else if (msg.t === 'play') this.handlers.onPlay(msg.round, msg.trackId);
+      else if (msg.t === 'top_tracks') this.handlers.onTopTracks?.(msg.id, msg.tracks);
       else if (msg.t === 'error') {
         const fatal = FATAL.includes(msg.code);
         if (fatal) this.stop();

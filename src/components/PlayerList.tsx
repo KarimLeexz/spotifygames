@@ -5,6 +5,8 @@ interface Props {
   view: LobbyView;
   isHost: boolean;
   send: (msg: ClientMsg) => boolean;
+  /** Temporary debug: open a player's top songs. */
+  onShowTop?: (p: PublicPlayer) => void;
 }
 
 function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: string; busy?: boolean; ok?: boolean } {
@@ -39,7 +41,7 @@ function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: str
   }
 }
 
-export function PlayerList({ view, isHost, send }: Props) {
+export function PlayerList({ view, isHost, send, onShowTop }: Props) {
   const inGame = view.phase !== 'lobby';
   const players = inGame ? [...view.players].sort((a, b) => b.score - a.score) : view.players;
   const [confirmDialog, confirm] = useConfirm();
@@ -102,6 +104,17 @@ export function PlayerList({ view, isHost, send }: Props) {
                   )}
                 </div>
                 {inGame && <span class="badge badge-neutral font-mono">{p.score}</span>}
+                {onShowTop && p.library === 'ready' && (
+                  <div class="tooltip tooltip-left" data-tip={`Top songs of ${p.name}`}>
+                    <button
+                      class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100"
+                      aria-label={`Top songs of ${p.name}`}
+                      onClick={() => onShowTop(p)}
+                    >
+                      <IconCrown class="size-4" />
+                    </button>
+                  </div>
+                )}
                 {isHost && !you && (
                   <div class="tooltip tooltip-left" data-tip={`Kick ${p.name}`}>
                     <button class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100" aria-label={`Kick ${p.name}`} onClick={() => void kick(p)}>

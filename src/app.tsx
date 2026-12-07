@@ -2,7 +2,7 @@ import type { JSX } from 'preact';
 import { useCallback, useEffect, useState } from 'preact/hooks';
 import { APP_URL } from './env';
 import { getAppChoice } from './spotify/apps';
-import { getAccessToken, handleCallback, loggedInClientId, logout } from './spotify/auth';
+import { getAccessToken, handleCallback, hasRequiredScopes, loggedInClientId, logout } from './spotify/auth';
 import { fetchProfile, NotRegisteredError, type Profile } from './spotify/library';
 import { Avatar, IconLogout, IconMusic, ThemeToggle, ToastProvider } from './components/ui';
 import { HomeScreen } from './screens/Home';
@@ -83,6 +83,13 @@ export function App() {
     const choice = getAppChoice();
     if (loggedInClientId() !== choice.clientId || !(await getAccessToken())) {
       setSession({ status: 'loggedOut' });
+      return;
+    }
+    if (!hasRequiredScopes()) {
+      setSession({
+        status: 'loggedOut',
+        error: 'The game needs one more Spotify permission (your top songs). Please connect Spotify again.',
+      });
       return;
     }
     try {
