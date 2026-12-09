@@ -235,7 +235,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
           )}
         </aside>
       </div>
-      {topView && view.players.some((p) => p.id === topView.id) && (
+      {topView && view.phase === 'lobby' && view.players.some((p) => p.id === topView.id) && (
         <TopSongsDialog
           key={topView.id}
           player={view.players.find((p) => p.id === topView.id)!}
