@@ -72,6 +72,18 @@ function shuffleIndex(n: number): number {
   return Math.floor(Math.random() * n);
 }
 
+/** Relative pick chance for the last, second-to-last and third-to-last picked player. */
+const RECENT_PICK_WEIGHTS = [0.2, 0.45, 0.7];
+
+function weightedIndex(weights: number[]): number {
+  let r = Math.random() * weights.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < weights.length; i++) {
+    r -= weights[i];
+    if (r < 0) return i;
+  }
+  return weights.length - 1;
+}
+
 function validTrack(t: unknown): t is TrackIn {
   if (!t || typeof t !== 'object') return false;
   const x = t as Record<string, unknown>;
@@ -97,6 +109,8 @@ export class Lobby extends DurableObject<Env> {
   private round?: Round;
   private roundsPlayed = 0;
   private played = new Set<string>();
+  /** Player ids of the most recent picks, newest first. */
+  private recentPicks: string[] = [];
   private endReason?: string;
   private index: SongIndex = { groups: [], playerGroups: new Map() };
 
@@ -311,6 +325,7 @@ export class Lobby extends DurableObject<Env> {
     this.round = undefined;
     this.roundsPlayed = 0;
     this.played.clear();
+    this.recentPicks = [];
     this.endReason = undefined;
     this.index = { groups: [], playerGroups: new Map() };
   }
@@ -530,6 +545,7 @@ export class Lobby extends DurableObject<Env> {
     });
     for (const p of this.players.values()) p.score = 0;
     this.roundsPlayed = 0;
+    this.recentPicks = [];
     this.endReason = undefined;
     if (!this.startRound()) {
       this.sendTo(host, 'no_songs', 'No songs available yet. Wait until at least one library has finished loading.');
@@ -538,7 +554,7 @@ export class Lobby extends DurableObject<Env> {
     this.broadcast();
   }
 
-  /** Picks a random player, then a random unplayed song of theirs. */
+  /** Picks a random player (recently picked ones less likely), then a random unplayed song of theirs. */
   private startRound(): boolean {
     const candidates: { p: Player; groups: number[] }[] = [];
     for (const p of this.players.values()) {
@@ -551,7 +567,13 @@ export class Lobby extends DurableObject<Env> {
       return false;
     }
 
-    const pick = candidates[shuffleIndex(candidates.length)];
+    const weights = candidates.map(({ p }) => {
+      const ago = this.recentPicks.indexOf(p.id);
+      return ago === -1 ? 1 : RECENT_PICK_WEIGHTS[ago];
+    });
+    const pickIndex = weightedIndex(weights);
+    const pick = candidates[pickIndex];
+    this.recentPicks = [pick.p.id, ...this.recentPicks.filter((id) => id !== pick.p.id)].slice(0, RECENT_PICK_WEIGHTS.length);
     const group = this.index.groups[pick.groups[shuffleIndex(pick.groups.length)]];
     for (const t of group.trackIds) this.played.add(t);
     const track = group.tracks.get(pick.p.id)!;
@@ -575,6 +597,7 @@ export class Lobby extends DurableObject<Env> {
       owners: [...group.owners.keys()].map((pid) => this.players.get(pid)?.name ?? pid),
       versions: group.trackIds.length,
       candidates: candidates.length,
+      pickChance: Math.round((weights[pickIndex] / weights.reduce((a, b) => a + b, 0)) * 100),
     });
     this.clearVoteTimer();
     this.voteTimer = setTimeout(() => this.endVoting(), this.settings.voteSeconds * 1000 + 300);
