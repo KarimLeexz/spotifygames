@@ -104,7 +104,7 @@ export function PlayerList({ view, isHost, send, onShowTop }: Props) {
                   )}
                 </div>
                 {inGame && <span class="badge badge-neutral font-mono">{p.score}</span>}
-                {onShowTop && p.library === 'ready' && (
+                {onShowTop && !inGame && p.library === 'ready' && (
                   <div class="tooltip tooltip-left" data-tip={`Top songs of ${p.name}`}>
                     <button
                       class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100"
