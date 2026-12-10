@@ -1,7 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
 import { useCallback, useContext, useRef, useState } from 'preact/hooks';
-import { applyTheme, currentTheme, type Mode } from '../theme';
+import { applyMode, currentMode, type Mode } from '../theme';
 
 // ───────────────────────────── icons ─────────────────────────────
 
@@ -131,10 +131,10 @@ export function SleeveStack({
 // ───────────────────────────── theme ─────────────────────────────
 
 export function ThemeToggle() {
-  const [mode, setMode] = useState<Mode>(() => currentTheme().mode);
+  const [mode, setMode] = useState<Mode>(currentMode);
   const toggle = (next: Mode) => {
     setMode(next);
-    applyTheme(currentTheme().palette, next);
+    applyMode(next);
   };
   return (
     <label class="btn btn-ghost btn-circle swap swap-rotate" title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>

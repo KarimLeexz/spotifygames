@@ -1,23 +1,22 @@
 <!doctype html>
-<html lang="en" data-theme="afterhours-dark">
+<html lang="en" data-theme="moss-dark">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="dark light" />
     <title>Whose Song?</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2715%27 fill=%27%231a1423%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2711%27 fill=%27none%27 stroke=%27%2331273f%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%275.5%27 fill=%27%23ff6a9b%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%271.3%27 fill=%27%231a1423%27/%3E%3C/svg%3E" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2715%27 fill=%27%23121f19%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2711%27 fill=%27none%27 stroke=%27%23263b30%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%275.5%27 fill=%27%23e3b04b%27/%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%271.3%27 fill=%27%23121f19%27/%3E%3C/svg%3E" />
     <script>
       // Spotify does not accept "localhost" redirect URIs; always use the loopback IP locally.
       if (location.hostname === 'localhost') {
         location.replace(location.href.replace('//localhost', '//127.0.0.1'));
       }
       try {
-        // Palette experiments (?palette=, ?theme=) only on the local dev server.
-        var q = new URLSearchParams(location.search);
+        // ?theme=light|dark only on the local dev server, for screenshots.
         var dev = location.hostname === '127.0.0.1';
-        var t = (dev && q.get('theme')) || localStorage.getItem('sg.theme');
-        var p = (dev && (q.get('palette') || localStorage.getItem('sg.palette'))) || 'afterhours';
-        document.documentElement.setAttribute('data-theme', p + '-' + (t === 'light' ? 'light' : 'dark'));
+        var t = (dev && new URLSearchParams(location.search).get('theme')) || localStorage.getItem('sg.theme');
+        document.documentElement.setAttribute('data-theme', 'moss-' + (t === 'light' ? 'light' : 'dark'));
+        localStorage.removeItem('sg.palette');
       } catch (e) {}
     </script>
   </head>

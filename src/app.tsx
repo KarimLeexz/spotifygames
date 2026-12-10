@@ -9,7 +9,6 @@ import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, use
 import { HomeScreen } from './screens/Home';
 import { LobbyScreen } from './screens/Lobby';
 import { AdminScreen } from './screens/Admin';
-import { PalettePicker } from './dev/PalettePicker';
 import { LobbyBarContext, LobbyBarEnd, LobbyBarStart, type LobbyBarInfo } from './components/LobbyBar';
 
 export type Route =
@@ -231,7 +230,6 @@ export function App() {
             <p>Not affiliated with Spotify.</p>
           </footer>
           {confirmDialog}
-          {import.meta.env.DEV && <PalettePicker />}
         </div>
       </PlayerOrderContext.Provider>
     </ToastProvider>
