@@ -96,9 +96,9 @@ body {
   aspect-ratio: 1;
   border-radius: 9999px;
   translate: calc(var(--s) * var(--peek)) 0;
-  background: repeating-radial-gradient(circle at center, #15111a 0 1.5px, #221b29 1.5px 3px);
+  background: repeating-radial-gradient(circle at center, #111513 0 1.5px, #1d2420 1.5px 3px);
   box-shadow:
-    0 0 0 2px #0e0b12 inset,
+    0 0 0 2px #0b0e0c inset,
     0 16px 30px -16px rgb(0 0 0 / 0.8);
 }
 
@@ -123,7 +123,7 @@ body {
   inset: 33%;
   border-radius: 9999px;
   background:
-    radial-gradient(circle, #0e0b12 0 7%, transparent 7.5%),
+    radial-gradient(circle, #0b0e0c 0 7%, transparent 7.5%),
     conic-gradient(from 0deg, color-mix(in oklab, var(--label) 72%, black) 0 22%, var(--label) 22% 100%);
 }
 
@@ -137,7 +137,7 @@ body {
   position: absolute;
   inset: 44%;
   border-radius: 9999px;
-  background: #0e0b12;
+  background: #0b0e0c;
 }
 
 @keyframes label-in {
