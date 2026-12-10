@@ -2,7 +2,7 @@
 import { createContext } from 'preact';
 import { useContext, useEffect, useRef } from 'preact/hooks';
 import type { ConnStatus } from '../net/lobbyClient';
-import { CopyButton, IconWifiOff, useConfirm } from './ui';
+import { CopyButton, IconWifiOff, useConfirm, type RosterEntry } from './ui';
 
 export interface LobbyBarInfo {
   code: string;
@@ -12,8 +12,8 @@ export interface LobbyBarInfo {
   /** A round is running: leaving costs your score, so ask first. */
   inGame: boolean;
   conn: ConnStatus;
-  /** Player names in join order, for their record labels. */
-  players: readonly string[];
+  /** Players in join order with their chosen labels, for the record labels. */
+  players: readonly RosterEntry[];
   onLeave: () => void;
   /** Reconnect now instead of waiting for the next attempt. */
   onRetry: () => void;
@@ -28,7 +28,7 @@ export function useLobbyBar(info: LobbyBarInfo) {
   leave.current = info.onLeave;
   const retry = useRef(info.onRetry);
   retry.current = info.onRetry;
-  const players = info.players.join('\n');
+  const players = info.players.map((p) => `${p.name}\t${p.label?.hue ?? ''}\t${p.label?.pattern ?? ''}`).join('\n');
   useEffect(() => {
     set({ ...info, onLeave: () => leave.current(), onRetry: () => retry.current() });
   }, [info.code, info.inviteUrl, info.phaseLabel, info.conn, info.inGame, players]);

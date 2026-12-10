@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
 import { useCallback, useContext, useRef, useState } from 'preact/hooks';
+import { LABEL_PATTERN_COUNT, type LabelChoice } from '../../shared/protocol';
 import { applyMode, currentMode, type Mode } from '../theme';
 
 // ───────────────────────────── icons ─────────────────────────────
@@ -191,11 +192,15 @@ export function Avatar({
   );
 }
 
-const LABEL_HUES = [5, 35, 70, 105, 150, 190, 225, 265, 300, 335];
-const LABEL_PATTERNS = 5;
+/** Hues of the record labels; a LabelChoice stores an index into this list. */
+export const LABEL_HUES = [5, 35, 70, 105, 150, 190, 225, 265, 300, 335];
+const LABEL_PATTERNS = LABEL_PATTERN_COUNT;
 
-/** Names of the lobby's players in join order. Inside a lobby, labels follow this order so no two players share one. */
-export const PlayerOrderContext = createContext<readonly string[]>([]);
+/** The lobby's players in join order, with the label each one picked (if any). */
+export type RosterEntry = { name: string; label?: LabelChoice };
+
+/** Inside a lobby, labels without a choice follow the join order so neighbours differ. */
+export const PlayerOrderContext = createContext<readonly RosterEntry[]>([]);
 
 export type PlayerLabel = { hue: number; pattern: number };
 
@@ -204,8 +209,10 @@ export function usePlayerLabel(name: string): PlayerLabel {
   return playerLabel(name, useContext(PlayerOrderContext));
 }
 
-export function playerLabel(name: string, order: readonly string[] = []): PlayerLabel {
-  const i = order.indexOf(name);
+export function playerLabel(name: string, roster: readonly RosterEntry[] = []): PlayerLabel {
+  const i = roster.findIndex((r) => r.name === name);
+  const chosen = roster[i]?.label;
+  if (chosen) return { hue: LABEL_HUES[chosen.hue], pattern: chosen.pattern };
   // 3 is coprime to 10: neighbours in the list get far-apart hues, and the first 10 players all differ
   if (i >= 0) return { hue: LABEL_HUES[(i * 3) % LABEL_HUES.length], pattern: i % LABEL_PATTERNS };
   let h = 2166136261;

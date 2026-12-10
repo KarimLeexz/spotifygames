@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
-import type { LobbyView, TopTrack } from '../../shared/protocol';
+import { isLabelChoice, type LabelChoice, type LobbyView, type TopTrack } from '../../shared/protocol';
 import { TopSongsDialog } from '../components/TopSongsDebug';
 import { navigate, openLobby } from '../app';
 import { PlayerList } from '../components/PlayerList';
@@ -13,7 +13,7 @@ import { setRateLimitListener, SpotifyError } from '../spotify/api';
 import { appLabel, getAppChoice } from '../spotify/apps';
 import { fetchLibrary, NotRegisteredError, type Library, type LogFn, type Profile } from '../spotify/library';
 import { clearCachedLibrary, loadCachedLibrary, saveCachedLibrary } from '../spotify/libraryCache';
-import { playerIdentity } from '../storage';
+import { load, playerIdentity, save } from '../storage';
 
 let cachedLibrary: { userId: string; lib: Library } | null = null;
 const CHUNK = 400;
@@ -98,6 +98,19 @@ export function LobbyScreen({ code, create, profile }: Props) {
   }, [code]);
 
   const send = useCallback<LobbyClient['send']>((msg) => clientRef.current?.send(msg) ?? false, []);
+
+  // Your label choice is remembered in this browser and sent again after every (re)connect.
+  const [myLabel, setMyLabel] = useState<LabelChoice | null>(() => {
+    const l = load<LabelChoice>('sg.label');
+    return isLabelChoice(l) ? l : null;
+  });
+  useEffect(() => {
+    if (conn === 'open' && myLabel) send({ t: 'label', label: myLabel });
+  }, [conn, myLabel]);
+  const chooseLabel = (label: LabelChoice) => {
+    save('sg.label', label);
+    setMyLabel(label);
+  };
 
   // Tell everyone whether we hear the songs (again after every reconnect).
   useEffect(() => {
@@ -235,7 +248,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
       : view.phase === 'finished'
         ? 'Game over'
         : `Round ${view.round?.number ?? view.roundsPlayed}${view.settings.mode === 'rounds' ? ` / ${view.settings.rounds}` : ''}`;
-  useLobbyBar({ code, inviteUrl, phaseLabel, conn, inGame: view?.phase === 'voting' || view?.phase === 'reveal', players: view?.players.map((p) => p.name) ?? [], onLeave: leave, onRetry: () => clientRef.current?.retryNow() });
+  useLobbyBar({ code, inviteUrl, phaseLabel, conn, inGame: view?.phase === 'voting' || view?.phase === 'reveal', players: view?.players.map((p) => ({ name: p.name, label: p.label })) ?? [], onLeave: leave, onRetry: () => clientRef.current?.retryNow() });
 
   if (!view) {
     return (
@@ -288,6 +301,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
             isHost={isHost}
             send={send}
             onReloadLibrary={reloadLibrary}
+            onChooseLabel={chooseLabel}
             onShowTop={(p) => {
               setTopView({ id: p.id });
               send({ t: 'peek_top', id: p.id });

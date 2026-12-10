@@ -3,6 +3,7 @@ import { MAX_PLAYERS, MAX_TRACKS_PER_PLAYER } from '../../shared/config';
 import {
   AUDIO_STATUSES,
   DEFAULT_SETTINGS,
+  isLabelChoice,
   type TasteOverlap,
   kindOfSource,
   SETTINGS_LIMITS,
@@ -10,6 +11,7 @@ import {
   type AudioStatus,
   type ClientMsg,
   type ErrorCode,
+  type LabelChoice,
   type LibraryStatus,
   type LobbyView,
   type Phase,
@@ -47,6 +49,7 @@ interface Player {
   tracks: TrackIn[];
   pending?: TrackIn[];
   audio?: AudioStatus;
+  label?: LabelChoice;
 }
 
 /** What survives a restart of the Durable Object (deploys, evictions). Libraries are stored separately. */
@@ -64,6 +67,7 @@ interface SavedState {
     joinedAt: number;
     score: number;
     disconnectedAt?: number;
+    label?: LabelChoice;
   }[];
   kicked: string[];
   round?: {
@@ -439,6 +443,7 @@ export class Lobby extends DurableObject<Env> {
         joinedAt: p.joinedAt,
         score: p.score,
         disconnectedAt: p.connected ? undefined : p.disconnectedAt,
+        label: p.label,
       })),
       kicked: [...this.kicked],
       round: r && {
@@ -625,6 +630,11 @@ export class Lobby extends DurableObject<Env> {
       case 'audio':
         if (!AUDIO_STATUSES.includes(msg.status) || p.audio === msg.status) return;
         p.audio = msg.status;
+        break;
+      case 'label':
+        if (!isLabelChoice(msg.label)) return;
+        if (p.label?.hue === msg.label.hue && p.label.pattern === msg.label.pattern) return;
+        p.label = { hue: msg.label.hue, pattern: msg.label.pattern };
         break;
       case 'lib_progress': {
         const loaded = Math.max(0, Number(msg.loaded) || 0);
@@ -989,6 +999,7 @@ export class Lobby extends DurableObject<Env> {
           skipped: p.skipped || undefined,
           hasTop: p.library === 'ready' ? p.tracks.some((t) => t.tr) : undefined,
           audio: p.audio,
+          label: p.label,
         })),
       round: r && {
         number: r.number,
