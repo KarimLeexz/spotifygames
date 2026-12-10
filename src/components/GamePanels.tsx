@@ -297,7 +297,7 @@ function TasteCard({ view }: { view: LobbyView }) {
           <h2 class="type-wide text-xl">Taste overlap</h2>
           <p class="text-sm text-base-content/70">% of the smaller library in common</p>
         </div>
-        <div class="overflow-x-auto">
+        <div class="-mx-1.5 overflow-x-auto px-1.5">
           <table class="table table-sm w-auto border-separate border-spacing-1">
             <thead>
               <tr>
@@ -706,7 +706,7 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
 
       <section>
         <h3 class="type-wide mb-1 text-xl">Votes</h3>
-        <div class="overflow-x-auto">
+        <div class="-mx-1.5 overflow-x-auto px-1.5">
           <table class="table table-sm">
             <thead class="text-base-content/80">
               <tr class="border-base-content/10">
@@ -775,38 +775,150 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
 // ───────────────────────────── finished ─────────────────────────────
 
 /** A player's record standing in the shelf: score on top, name down the spine, label pattern at the foot. */
-function Spine({ player, place }: { player: PublicPlayer; place: number }) {
+type MeterStage = 'warm' | 'settling' | 'done';
+
+const prefersReducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Drives the reveal: the columns jump around like an equalizer, then settle from last place to first,
+ * the winners last. Click skips to the end; with reduced motion it starts there.
+ */
+function useMeterReveal(steps: number) {
+  const [stage, setStage] = useState<MeterStage>(() => (prefersReducedMotion() ? 'done' : 'warm'));
+  const [tick, setTick] = useState(0);
+  const gap = Math.min(420, 2400 / Math.max(1, steps));
+  useEffect(() => {
+    if (stage === 'warm') {
+      const noise = setInterval(() => setTick((t) => t + 1), 130);
+      const next = setTimeout(() => setStage('settling'), 1100);
+      return () => {
+        clearInterval(noise);
+        clearTimeout(next);
+      };
+    }
+    if (stage === 'settling') {
+      const done = setTimeout(() => setStage('done'), steps * gap + 900);
+      return () => clearTimeout(done);
+    }
+  }, [stage]);
+  return { stage, tick, gap, skip: () => setStage('done') };
+}
+
+/** How the display is divided: whole segments above and below zero, each worth `per` points. */
+type MeterScale = { above: number; below: number; per: number };
+
+function meterScale(scores: number[]): MeterScale {
+  const top = Math.max(0, ...scores);
+  const bottom = Math.min(0, ...scores);
+  const per = Math.max(1, Math.ceil((top - bottom) / 24));
+  const below = Math.ceil(-bottom / per);
+  // At least 12 segments, so small scores still get a proper display with headroom.
+  const above = Math.max(Math.ceil(top / per), 12 - below, 1);
+  return { above, below, per };
+}
+
+function MeterColumn({
+  player,
+  scale,
+  stage,
+  tick,
+  delay,
+  winner,
+}: {
+  player: PublicPlayer;
+  scale: MeterScale;
+  stage: MeterStage;
+  tick: number;
+  delay: number;
+  winner: boolean;
+}) {
   const label = usePlayerLabel(player.name);
+  const { above, below, per } = scale;
+  const total = above + below;
+  const pct = (segments: number) => `${((segments / total) * 100).toFixed(3)}%`;
+  const v = player.score;
+  // Lit segments; any score other than zero lights at least one.
+  const lit = (x: number) => (x === 0 ? 0 : Math.max(1, Math.round(Math.abs(x) / per)));
+  const up = v > 0 ? Math.min(above, lit(v)) : 0;
+  const down = v < 0 ? Math.min(below, lit(v)) : 0;
+  // While warming up, every column bounces to a random level above zero.
+  const noiseUp = Math.round(above * (0.2 + 0.8 * Math.abs(Math.sin(tick * 1.7 + label.hue))));
+  const shownUp = stage === 'warm' ? noiseUp : up;
+  const shownDown = stage === 'warm' ? 0 : down;
+  const t = pct(above - shownUp);
+  const b = pct(below - shownDown);
+  const timing =
+    stage === 'warm'
+      ? '--dur:130ms;--delay:0ms;'
+      : stage === 'settling'
+        ? `--dur:700ms;--delay:${delay}ms;--score-delay:${delay + 450}ms;`
+        : '--dur:250ms;--delay:0ms;--score-delay:0ms;';
   return (
-    <li
-      class="record-spine player-label"
-      style={`--pl-h: ${label.hue}`}
-      title={`${player.name}: ${player.score}`}
-      aria-label={`Place ${place}: ${player.name}, ${player.score} points`}
-    >
-      <span class="type-wide text-lg tabular-nums" aria-hidden="true">
-        {player.score}
+    <div class="meter-col" style={`--pl-h:${label.hue};--t:${t};--b:${b};--seg-h:${(100 / total).toFixed(4)}%;${timing}`}>
+      <div class="meter-seg is-off" />
+      <div class="meter-seg is-on" />
+      {winner && <div class="meter-peak" style={{ top: `calc(${pct(above - up)} - 9px)` }} />}
+      <span
+        class="meter-score type-wide text-lg tabular-nums"
+        style={
+          v < 0
+            ? `top:calc(100% - ${pct(below - down)} + 4px);--shift:0%`
+            : `top:calc(${pct(above - up)} - ${winner ? 14 : 4}px)`
+        }
+      >
+        {v}
       </span>
-      <span class="record-spine-name" aria-hidden="true">
-        {player.name}
-      </span>
-      <span class={`record-spine-foot player-label pat-${label.pattern}`} aria-hidden="true" />
-    </li>
+    </div>
   );
 }
 
-/** A winner, pulled halfway out of the shelf: gold record with their picture as the label. */
-function PulledRecord({ player }: { player: PublicPlayer }) {
+/** Final scores as a hi-fi level meter: column height is the score, the winners get the brass peak marker. */
+function LevelMeter({ ranking, winners, onDone }: { ranking: PublicPlayer[]; winners: Set<string>; onDone: () => void }) {
+  const scores = ranking.map((p) => p.score);
+  const scale = meterScale(scores);
+  // Each distinct score is one reveal step, lowest first; the winners settle last.
+  const levels = [...new Set(scores)].sort((a, b) => a - b);
+  const { stage, tick, gap, skip } = useMeterReveal(levels.length);
+  useEffect(() => {
+    if (stage === 'done') onDone();
+  }, [stage]);
+  const n = ranking.length;
+  const meterGap = n > 12 ? '0.25rem' : n > 8 ? '0.5rem' : '0.75rem';
+  const avatar = n > 12 ? 'size-6' : n > 8 ? 'size-8' : 'size-10';
+  const zero = ((scale.above / (scale.above + scale.below)) * 100).toFixed(3);
+  // Same order left to right as the ranking: highest first.
   return (
-    <li class="flex w-32 shrink-0 flex-col items-center gap-2 text-center" aria-label={`Place 1: ${player.name}, ${player.score} points`}>
-      <div class="gold-record size-28" aria-hidden="true">
-        <Avatar name={player.name} src={player.avatar} size="size-14" />
+    <div style={`--meter-gap:${meterGap}`}>
+      <div
+        class={`meter is-${stage} ${scale.below ? 'has-negative' : ''}`}
+        onClick={skip}
+        aria-hidden="true"
+        title={stage === 'done' ? undefined : 'Click to skip'}
+      >
+        <div class="meter-row relative">
+          {scale.below > 0 && <div class="meter-zero" style={{ top: `${zero}%` }} />}
+          {ranking.map((p) => (
+            <MeterColumn
+              key={p.id}
+              player={p}
+              scale={scale}
+              stage={stage}
+              tick={tick}
+              delay={levels.indexOf(p.score) * gap + (winners.has(p.id) ? 300 : 0)}
+              winner={winners.has(p.id)}
+            />
+          ))}
+        </div>
       </div>
-      <div class="w-full" aria-hidden="true">
-        <p class="type-wide line-clamp-2 text-lg leading-tight">{player.name}</p>
-        <p class="type-display text-3xl tabular-nums">{player.score}</p>
-      </div>
-    </li>
+      <ul class="meter-names" aria-hidden="true">
+        {ranking.map((p) => (
+          <li key={p.id} class="flex flex-col items-center gap-1.5 text-center" title={`${p.name}: ${p.score}`}>
+            <Avatar name={p.name} src={p.avatar} size={avatar} />
+            {n <= 10 && <span class={`w-full truncate text-xs ${winners.has(p.id) ? 'font-bold' : ''}`}>{p.name}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }
 
@@ -850,23 +962,28 @@ export function FinishedPanel({ view, isHost, send }: PanelProps) {
   // Competition ranking: equal scores share a place. Everyone on the top score gets a gold record.
   const placeOf = (p: PublicPlayer) => ranking.findIndex((x) => x.score === p.score) + 1;
   const winners = ranking.filter((p) => placeOf(p) === 1);
-  const shelf = ranking.filter((p) => placeOf(p) > 1);
   const unguessed = view.unguessed ?? [];
+  const [revealed, setRevealed] = useState(prefersReducedMotion);
+  const names = winners.map((p) => p.name);
+  const headline =
+    names.length === 1 ? `${names[0]} wins` : `${names.slice(0, -1).join(', ')} & ${names[names.length - 1]} win`;
 
   return (
     <section class={SURFACE}>
       <div class="card-body gap-8 p-5 sm:p-7">
         <div class="text-center">
-          <h2 class="type-display text-5xl">Game over</h2>
+          <h2 key={String(revealed)} class={`type-display text-5xl text-balance ${revealed ? 'headline-in' : ''}`}>
+            {revealed && winners.length ? headline : 'Game over'}
+          </h2>
           {view.endReason && <p class="mt-2 text-base-content/75">{view.endReason}</p>}
         </div>
 
-        <ol class="record-shelf" aria-label="Final ranking">
-          {winners.map((p) => (
-            <PulledRecord key={p.id} player={p} />
-          ))}
-          {shelf.map((p) => (
-            <Spine key={p.id} player={p} place={placeOf(p)} />
+        <LevelMeter ranking={ranking} winners={new Set(winners.map((p) => p.id))} onDone={() => setRevealed(true)} />
+        <ol class="sr-only" aria-label="Final ranking">
+          {ranking.map((p) => (
+            <li key={p.id}>
+              Place {placeOf(p)}: {p.name}, {p.score} points
+            </li>
           ))}
         </ol>
 

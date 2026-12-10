@@ -5,7 +5,7 @@ import { getAppChoice } from './spotify/apps';
 import { getAccessToken, handleCallback, hasRequiredScopes, loggedInClientId, logout } from './spotify/auth';
 import { fetchProfile, NotRegisteredError, type Profile } from './spotify/library';
 import { SpotifyError } from './spotify/api';
-import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, useConfirm, VinylMark } from './components/ui';
+import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, useConfirm, VinylMark, type RosterEntry } from './components/ui';
 import { HomeScreen } from './screens/Home';
 import { LobbyScreen } from './screens/Lobby';
 import { AdminScreen } from './screens/Admin';
@@ -58,7 +58,7 @@ export function openLobby(code: string, create: boolean) {
   navigate(`?lobby=${code}`);
 }
 
-const NO_PLAYERS: readonly string[] = [];
+const NO_PLAYERS: readonly RosterEntry[] = [];
 
 /** Short, plain text for a failed profile load; the details go to the console. */
 function profileErrorText(err: unknown): string {

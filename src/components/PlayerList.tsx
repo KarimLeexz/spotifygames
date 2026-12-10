@@ -1,5 +1,61 @@
-import type { ClientMsg, LobbyView, PublicPlayer } from '../../shared/protocol';
-import { Avatar, IconCheck, IconCrown, IconRefresh, IconSpeaker, IconSpeakerX, IconTrend, IconX, useConfirm } from './ui';
+import type { ComponentChildren } from 'preact';
+import { LABEL_PATTERN_COUNT, type ClientMsg, type LabelChoice, type LobbyView, type PublicPlayer } from '../../shared/protocol';
+import { Avatar, IconCheck, IconCrown, IconRefresh, IconSpeaker, IconSpeakerX, IconTrend, IconX, LABEL_HUES, useConfirm, usePlayerLabel } from './ui';
+
+/** Your own avatar opens a small picker for your label's colour and, without a photo, its pattern. */
+function LabelPicker({ player, onChoose, children }: { player: PublicPlayer; onChoose: (l: LabelChoice) => void; children: ComponentChildren }) {
+  const current = usePlayerLabel(player.name);
+  const hue = Math.max(0, LABEL_HUES.indexOf(current.hue));
+  const photo = !!player.avatar;
+  const swatch = 'player-label size-8 rounded-full transition-transform hover:scale-110 aria-pressed:ring-2 aria-pressed:ring-base-content aria-pressed:ring-offset-2 aria-pressed:ring-offset-base-100';
+  return (
+    <div class="dropdown">
+      <div
+        tabIndex={0}
+        role="button"
+        aria-label="Choose your color"
+        title="Choose your color"
+        class="cursor-pointer rounded-full transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
+      >
+        {children}
+      </div>
+      <div tabIndex={0} class="dropdown-content z-30 mt-3 w-56 rounded-box border border-base-300 bg-base-100 p-4 shadow-xl">
+        <p class="mb-2 text-sm font-medium">Your color</p>
+        <div class="grid grid-cols-5 gap-2.5">
+          {LABEL_HUES.map((h, i) => (
+            <button
+              key={h}
+              type="button"
+              class={`${swatch} ${photo ? '' : `pat-${current.pattern}`}`}
+              style={`--pl-h:${h}`}
+              aria-label={`Color ${i + 1}`}
+              aria-pressed={i === hue}
+              onClick={() => onChoose({ hue: i, pattern: current.pattern })}
+            />
+          ))}
+        </div>
+        {!photo && (
+          <>
+            <p class="mt-4 mb-2 text-sm font-medium">Pattern</p>
+            <div class="grid grid-cols-5 gap-2.5">
+              {Array.from({ length: LABEL_PATTERN_COUNT }, (_, n) => (
+                <button
+                  key={n}
+                  type="button"
+                  class={`${swatch} pat-${n}`}
+                  style={`--pl-h:${current.hue}`}
+                  aria-label={`Pattern ${n + 1}`}
+                  aria-pressed={n === current.pattern}
+                  onClick={() => onChoose({ hue, pattern: n })}
+                />
+              ))}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function AudioMark({ p }: { p: PublicPlayer }) {
   if (!p.connected || !p.audio || p.audio === 'ok') return null;
@@ -25,6 +81,8 @@ interface Props {
   send: (msg: ClientMsg) => boolean;
   /** Fetch your own library from Spotify again (bypassing the browser cache). */
   onReloadLibrary?: () => void;
+  /** Pick your own label colour and pattern (lobby only). */
+  onChooseLabel?: (label: LabelChoice) => void;
   /** Open a player's top songs. */
   onShowTop?: (p: PublicPlayer) => void;
 }
@@ -61,7 +119,7 @@ function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: str
   }
 }
 
-export function PlayerList({ view, isHost, send, onReloadLibrary, onShowTop }: Props) {
+export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel, onShowTop }: Props) {
   const inGame = view.phase !== 'lobby';
   const players = inGame ? [...view.players].sort((a, b) => b.score - a.score) : view.players;
   const [confirmDialog, confirm] = useConfirm();
@@ -102,7 +160,13 @@ export function PlayerList({ view, isHost, send, onReloadLibrary, onShowTop }: P
                       </span>
                     </span>
                   )}
-                  <Avatar name={p.name} src={p.avatar} online={p.connected} dim={!p.connected} />
+                  {you && onChooseLabel && !inGame ? (
+                    <LabelPicker player={p} onChoose={onChooseLabel}>
+                      <Avatar name={p.name} src={p.avatar} online={p.connected} dim={!p.connected} />
+                    </LabelPicker>
+                  ) : (
+                    <Avatar name={p.name} src={p.avatar} online={p.connected} dim={!p.connected} />
+                  )}
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1 font-medium">

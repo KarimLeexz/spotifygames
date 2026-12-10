@@ -95,6 +95,27 @@ export type LibraryStatus = 'none' | 'loading' | 'uploading' | 'ready' | 'error'
 export type AudioStatus = 'ok' | 'none' | 'failed' | 'off';
 export const AUDIO_STATUSES: readonly AudioStatus[] = ['ok', 'none', 'failed', 'off'];
 
+/** A player's own record label: index into the label hues and a print pattern. */
+export interface LabelChoice {
+  hue: number;
+  pattern: number;
+}
+export const LABEL_HUE_COUNT = 10;
+export const LABEL_PATTERN_COUNT = 5;
+
+export function isLabelChoice(x: unknown): x is LabelChoice {
+  const l = x as LabelChoice;
+  return (
+    !!l &&
+    Number.isInteger(l.hue) &&
+    Number.isInteger(l.pattern) &&
+    l.hue >= 0 &&
+    l.hue < LABEL_HUE_COUNT &&
+    l.pattern >= 0 &&
+    l.pattern < LABEL_PATTERN_COUNT
+  );
+}
+
 export interface PublicPlayer {
   id: string;
   name: string;
@@ -113,6 +134,8 @@ export interface PublicPlayer {
   hasTop?: boolean;
   /** Unknown until the player's client reports it. */
   audio?: AudioStatus;
+  /** Chosen by the player; without one the label follows the join order. */
+  label?: LabelChoice;
 }
 
 export interface TrackInfo {
@@ -200,6 +223,7 @@ export type ClientMsg =
   | { t: 'leave' }
   | { t: 'rename'; name: string }
   | { t: 'audio'; status: AudioStatus }
+  | { t: 'label'; label: LabelChoice }
   | { t: 'ping' }
   /** Debug: request another player's Spotify top tracks. */
   | { t: 'peek_top'; id: string }

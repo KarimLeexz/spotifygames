@@ -2,7 +2,8 @@
  * Dev-only design preview with mock data (open /?preview=voting etc. on the Vite dev server).
  * `&n=3` changes the number of players (default 8). Not included in production builds.
  */
-import type { LobbyView, PublicPlayer } from '../../shared/protocol';
+import { useState } from 'preact/hooks';
+import type { LabelChoice, LobbyView, PublicPlayer } from '../../shared/protocol';
 import { DEFAULT_SETTINGS } from '../../shared/protocol';
 import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
 import { PlayerList } from '../components/PlayerList';
@@ -135,10 +136,23 @@ const fakePlayback: Playback = {
 export function Preview({ name }: { name: string }) {
   const n = Number(new URLSearchParams(location.search).get('n') ?? 8);
   const views = buildViews(n);
-  const view = views[name] ?? views.lobby;
+  const base = views[name] ?? views.lobby;
+  // Your label pick works here too, so the picker can be tried out.
+  const [mine, setMine] = useState<LabelChoice>();
+  // `&nophoto` shows you without a Spotify photo (label with pattern)
+  const noPhoto = new URLSearchParams(location.search).has('nophoto');
+  const view =
+    mine || noPhoto
+      ? {
+          ...base,
+          players: base.players.map((p) =>
+            p.id === base.you ? { ...p, label: mine ?? p.label, avatar: noPhoto ? undefined : p.avatar } : p,
+          ),
+        }
+      : base;
   // `&guest` shows the screen as a player who is not the host
   const props = { view, isHost: !new URLSearchParams(location.search).has('guest'), send: () => true };
-  useLobbyBar({ code: view.code, inviteUrl: '#', phaseLabel: view.phase === 'lobby' ? 'Waiting room' : view.phase === 'finished' ? 'Game over' : 'Round 5 / 20', conn: new URLSearchParams(location.search).has('offline') ? 'offline' : 'open', inGame: view.phase === 'voting' || view.phase === 'reveal', players: view.players.map((p) => p.name), onLeave: () => {}, onRetry: () => {} });
+  useLobbyBar({ code: view.code, inviteUrl: '#', phaseLabel: view.phase === 'lobby' ? 'Waiting room' : view.phase === 'finished' ? 'Game over' : 'Round 5 / 20', conn: new URLSearchParams(location.search).has('offline') ? 'offline' : 'open', inGame: view.phase === 'voting' || view.phase === 'reveal', players: view.players.map((p) => ({ name: p.name, label: p.label })), onLeave: () => {}, onRetry: () => {} });
   return (
     <div class="flex flex-col gap-6">
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -149,7 +163,7 @@ export function Preview({ name }: { name: string }) {
           {view.phase === 'finished' && <FinishedPanel {...props} />}
         </section>
         <aside class="flex min-w-0 flex-col gap-4">
-          <PlayerList {...props} />
+          <PlayerList {...props} onChooseLabel={setMine} />
           <PlaybackCard playback={fakePlayback} currentTrackId={view.round?.track.id} />
         </aside>
       </div>
