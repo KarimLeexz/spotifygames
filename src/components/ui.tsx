@@ -1,6 +1,7 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
-import { useCallback, useContext, useEffect, useRef, useState } from 'preact/hooks';
+import { useCallback, useContext, useRef, useState } from 'preact/hooks';
+import { applyTheme, currentTheme, type Mode } from '../theme';
 
 // ───────────────────────────── icons ─────────────────────────────
 
@@ -63,32 +64,85 @@ export const IconDisc = svg(
     <circle cx="12" cy="12" r="2" />
   </>,
 );
+export const IconTrend = svg('M22 7l-8.5 8.5-5-5L2 17M16 7h6v6');
 export const IconList = svg('M3 6h13M3 12h13M3 18h9M19 15v6M16 18h6');
+export const IconSpeaker = svg('M11 5 6 9H2v6h4l5 4V5ZM15.5 8.5a5 5 0 0 1 0 7');
+export const IconSpeakerX = svg('M11 5 6 9H2v6h4l5 4V5ZM22 9l-6 6M16 9l6 6');
+export const IconWifiOff = svg('M12 20h.01M8.5 16.4a5 5 0 0 1 7 0M5 12.9a10 10 0 0 1 5.2-2.8M19 12.9a10 10 0 0 0-2.3-1.6M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8A15 15 0 0 0 10.7 5M2 2l20 20');
 export const IconExternal = svg('M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6');
+
+// ───────────────────────────── record ─────────────────────────────
+
+/** Small vinyl mark used as the logo. */
+export function VinylMark({ class: cls = 'size-6' }: IconProps) {
+  return (
+    <svg viewBox="0 0 32 32" class={cls} aria-hidden="true">
+      <circle cx="16" cy="16" r="15" fill="currentColor" class="text-base-content" />
+      <circle cx="16" cy="16" r="11" fill="none" stroke-width="1" class="stroke-base-100/25" />
+      <circle cx="16" cy="16" r="5.5" class="fill-primary" />
+      <circle cx="16" cy="16" r="1.3" fill="currentColor" class="text-base-content" />
+    </svg>
+  );
+}
+
+/**
+ * A square record sleeve with a vinyl disc sticking out to the right.
+ * `peek` is how far the disc is out (fraction of the sleeve), `fromPeek` animates it from there on mount.
+ */
+export function SleeveStack({
+  size,
+  peek,
+  fromPeek,
+  spinning,
+  owners,
+  children,
+  class: cls = '',
+}: {
+  size: string;
+  peek: number;
+  fromPeek?: number;
+  spinning?: boolean;
+  /** Labels of the song's owners: the record's label turns into theirs (split when several). */
+  owners?: PlayerLabel[];
+  children: ComponentChildren;
+  class?: string;
+}) {
+  let labelClass = 'vinyl-label';
+  let labelStyle: string | undefined;
+  if (owners?.length === 1) {
+    labelClass += ` is-owned player-label pat-${owners[0].pattern}`;
+    labelStyle = `--pl-h: ${owners[0].hue}`;
+  } else if (owners?.length) {
+    const step = 100 / owners.length;
+    const stops = owners.map((o, i) => `oklch(0.8 0.11 ${o.hue}) ${i * step}% ${(i + 1) * step}%`);
+    labelClass += ' is-owned';
+    labelStyle = `background: conic-gradient(from -90deg, ${stops.join(', ')})`;
+  }
+  return (
+    <div class={`sleeve-stack ${cls}`} style={{ '--s': size, '--peek': String(peek), '--from-peek': String(fromPeek ?? peek) }}>
+      <div class={`vinyl ${spinning ? 'is-spinning' : ''} ${fromPeek !== undefined ? 'slide' : ''}`} aria-hidden="true">
+        <div class={labelClass} style={labelStyle} />
+      </div>
+      <div class="sleeve">{children}</div>
+    </div>
+  );
+}
 
 // ───────────────────────────── theme ─────────────────────────────
 
-const THEMES = { dark: 'sunset', light: 'cupcake' } as const;
-
 export function ThemeToggle() {
-  const [mode, setMode] = useState<'dark' | 'light'>(() =>
-    document.documentElement.getAttribute('data-theme') === THEMES.light ? 'light' : 'dark',
-  );
-  useEffect(() => {
-    document.documentElement.setAttribute('data-theme', THEMES[mode]);
-    try {
-      localStorage.setItem('sg.theme', mode);
-    } catch {
-      /* ignore */
-    }
-  }, [mode]);
+  const [mode, setMode] = useState<Mode>(() => currentTheme().mode);
+  const toggle = (next: Mode) => {
+    setMode(next);
+    applyTheme(currentTheme().palette, next);
+  };
   return (
-    <label class="btn btn-ghost btn-circle swap swap-rotate" title={mode === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}>
+    <label class="btn btn-ghost btn-circle swap swap-rotate" title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>
       <input
         type="checkbox"
         aria-label="Light mode"
         checked={mode === 'light'}
-        onChange={(e) => setMode(e.currentTarget.checked ? 'light' : 'dark')}
+        onChange={(e) => toggle(e.currentTarget.checked ? 'light' : 'dark')}
       />
       <IconSun class="swap-on size-5" />
       <IconMoon class="swap-off size-5" />
@@ -119,19 +173,45 @@ export function Avatar({
     .join('')
     .slice(0, 2)
     .toUpperCase();
+  const photo = src && !broken;
+  const label = usePlayerLabel(name);
   return (
     <div
-      class={`avatar ${src && !broken ? '' : 'avatar-placeholder'} ${online === true ? 'avatar-online' : online === false ? 'avatar-offline' : ''} ${dim ? 'opacity-40' : ''}`}
+      class={`avatar ${photo ? '' : 'avatar-placeholder'} ${online === true ? 'avatar-online' : online === false ? 'avatar-offline' : ''} ${dim ? 'opacity-40' : ''}`}
+      style={`--pl-h: ${label.hue}`}
     >
-      <div class={`${size} rounded-full bg-neutral text-neutral-content`}>
-        {src && !broken ? (
+      <div class={`${size} player-label rounded-full ${photo ? 'has-photo' : `pat-${label.pattern}`}`}>
+        {photo ? (
           <img src={src} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />
         ) : (
-          <span class="text-xs font-semibold">{initials || '?'}</span>
+          <span class="player-initials">{initials || '?'}</span>
         )}
       </div>
     </div>
   );
+}
+
+const LABEL_HUES = [5, 35, 70, 105, 150, 190, 225, 265, 300, 335];
+const LABEL_PATTERNS = 5;
+
+/** Names of the lobby's players in join order. Inside a lobby, labels follow this order so no two players share one. */
+export const PlayerOrderContext = createContext<readonly string[]>([]);
+
+export type PlayerLabel = { hue: number; pattern: number };
+
+/** Each player gets their own record label: a hue and a print pattern. */
+export function usePlayerLabel(name: string): PlayerLabel {
+  return playerLabel(name, useContext(PlayerOrderContext));
+}
+
+export function playerLabel(name: string, order: readonly string[] = []): PlayerLabel {
+  const i = order.indexOf(name);
+  // 3 is coprime to 10: neighbours in the list get far-apart hues, and the first 10 players all differ
+  if (i >= 0) return { hue: LABEL_HUES[(i * 3) % LABEL_HUES.length], pattern: i % LABEL_PATTERNS };
+  let h = 2166136261;
+  for (const ch of name.toLowerCase()) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
+  h >>>= 0;
+  return { hue: LABEL_HUES[h % LABEL_HUES.length], pattern: Math.floor(h / LABEL_HUES.length) % LABEL_PATTERNS };
 }
 
 // ───────────────────────────── toasts ─────────────────────────────
@@ -164,9 +244,9 @@ export function ToastProvider({ children }: { children: ComponentChildren }) {
       {children}
       <div class="toast toast-end toast-bottom z-50">
         {toasts.map((t) => (
-          <div key={t.id} role="alert" class={`alert ${cls[t.kind]} max-w-sm whitespace-normal shadow-lg`}>
+          <div key={t.id} role={t.kind === 'error' || t.kind === 'warning' ? 'alert' : 'status'} class={`alert ${cls[t.kind]} max-w-sm whitespace-normal shadow-lg`}>
             <span>{t.text}</span>
-            <button class="btn btn-ghost btn-xs btn-circle" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>
+            <button class="btn btn-ghost btn-xs btn-circle" aria-label="Dismiss" onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>
               <IconX class="size-4" />
             </button>
           </div>
@@ -209,7 +289,7 @@ export function useConfirm(): [JSX.Element, (opts: ConfirmOptions) => Promise<bo
   const dialog = (
     <dialog ref={ref} class="modal" onClose={() => close(false)}>
       <div class="modal-box">
-        <h3 class="text-lg font-bold">{opts?.title}</h3>
+        <h3 class="type-wide text-lg">{opts?.title}</h3>
         {opts?.text && <p class="py-3 text-base-content/70">{opts.text}</p>}
         <div class="modal-action">
           <button class="btn btn-ghost" onClick={() => close(false)}>
@@ -230,7 +310,17 @@ export function useConfirm(): [JSX.Element, (opts: ConfirmOptions) => Promise<bo
 
 // ───────────────────────────── misc ─────────────────────────────
 
-export function CopyButton({ text, label, class: cls = 'btn btn-sm' }: { text: string; label?: string; class?: string }) {
+export function CopyButton({
+  text,
+  label,
+  labelClass = '',
+  class: cls = 'btn btn-sm',
+}: {
+  text: string;
+  label?: string;
+  labelClass?: string;
+  class?: string;
+}) {
   const [done, setDone] = useState(false);
   const copy = async () => {
     try {
@@ -248,9 +338,9 @@ export function CopyButton({ text, label, class: cls = 'btn btn-sm' }: { text: s
     setTimeout(() => setDone(false), 1500);
   };
   return (
-    <button type="button" class={cls} onClick={copy} title="Copy to clipboard">
+    <button type="button" class={cls} onClick={copy} title="Copy to clipboard" aria-label={label}>
       {done ? <IconCheck class="size-4" /> : <IconCopy class="size-4" />}
-      {label && <span>{done ? 'Copied' : label}</span>}
+      {label && <span class={labelClass}>{done ? 'Copied' : label}</span>}
     </button>
   );
 }

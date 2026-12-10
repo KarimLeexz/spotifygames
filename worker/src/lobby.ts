@@ -1,10 +1,13 @@
 import { DurableObject } from 'cloudflare:workers';
 import { MAX_PLAYERS, MAX_TRACKS_PER_PLAYER } from '../../shared/config';
 import {
+  AUDIO_STATUSES,
   DEFAULT_SETTINGS,
+  type TasteOverlap,
   kindOfSource,
   SETTINGS_LIMITS,
   SOURCE_KINDS,
+  type AudioStatus,
   type ClientMsg,
   type ErrorCode,
   type LibraryStatus,
@@ -16,6 +19,8 @@ import {
   type SourceKind,
   type TopTrack,
   type TrackIn,
+  type TrackInfo,
+  type UnguessedSong,
 } from '../../shared/protocol';
 import { buildIndex, type SongGroup, type SongIndex } from './songIndex';
 
@@ -41,7 +46,56 @@ interface Player {
   kinds: SourceKind[];
   tracks: TrackIn[];
   pending?: TrackIn[];
+  audio?: AudioStatus;
 }
+
+/** What survives a restart of the Durable Object (deploys, evictions). Libraries are stored separately. */
+interface SavedState {
+  v: number;
+  code: string;
+  phase: Phase;
+  settings: Settings;
+  hostId: string;
+  players: {
+    id: string;
+    secret: string;
+    name: string;
+    avatar?: string;
+    joinedAt: number;
+    score: number;
+    disconnectedAt?: number;
+  }[];
+  kicked: string[];
+  round?: {
+    number: number;
+    group: { trackIds: string[]; owners: [string, string[]][]; tracks: [string, TrackIn][] };
+    track: TrackIn;
+    endsAt: number;
+    votes: [string, string[]][];
+    locked: string[];
+    continued: string[];
+    waitingFor: string[];
+    reveal?: Reveal;
+  };
+  roundsPlayed: number;
+  played: string[];
+  recentPicks: string[];
+  endReason?: string;
+  unguessed?: UnguessedSong[];
+}
+
+interface SavedLibrary {
+  sources: string[];
+  kinds: SourceKind[];
+  skipped: number;
+  tracks: TrackIn[];
+}
+
+const STATE_VERSION = 1;
+/** Libraries are stored as JSON split into rows (SQLite rows are limited to 2 MB). */
+const LIB_ROW_CHARS = 500_000;
+/** Extra voting time after a restart, so players can reconnect first. */
+const RESTORE_VOTE_GRACE_MS = 8_000;
 
 const KINDS = new Set<string>(SOURCE_KINDS.map((k) => k.kind));
 
@@ -112,11 +166,20 @@ export class Lobby extends DurableObject<Env> {
   /** Player ids of the most recent picks, newest first. */
   private recentPicks: string[] = [];
   private endReason?: string;
+  /** Songs of the current game nobody guessed, shown at game over. */
+  private unguessed: UnguessedSong[] = [];
   private index: SongIndex = { groups: [], playerGroups: new Map() };
+  private taste: TasteOverlap = { songs: {}, pairs: [] };
 
   private voteTimer?: ReturnType<typeof setTimeout>;
   private hostTimer?: ReturnType<typeof setTimeout>;
-  private emptyTimer?: ReturnType<typeof setTimeout>;
+  /** Last state JSON written to storage (skips identical writes). */
+  private lastSaved = '';
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.restore();
+  }
 
   /** Structured log line (visible in Cloudflare Workers Logs / `wrangler tail`). */
   private log(event: string, data: Record<string, unknown> = {}, level: 'info' | 'warn' | 'error' = 'info') {
@@ -238,10 +301,7 @@ export class Lobby extends DurableObject<Env> {
       this.log('player_joined', { ...this.who(id), players: this.players.size });
     }
 
-    if (this.emptyTimer) {
-      clearTimeout(this.emptyTimer);
-      this.emptyTimer = undefined;
-    }
+    void this.ctx.storage.deleteAlarm();
     if (!this.players.has(this.hostId)) this.hostId = id;
     this.broadcast();
     return id;
@@ -259,15 +319,20 @@ export class Lobby extends DurableObject<Env> {
       p.pending = undefined;
       p.library = p.tracks.length ? 'ready' : 'none';
     } else if (p.library === 'loading' || p.library === 'uploading') {
-      p.library = 'none';
+      p.library = p.tracks.length ? 'ready' : 'none';
     }
 
     if (id === this.hostId) this.scheduleHostCheck();
     this.afterMembershipChange();
 
     if (![...this.players.values()].some((x) => x.connected)) {
-      this.emptyTimer = setTimeout(() => this.reset(), EMPTY_LOBBY_TTL_MS);
+      void this.ctx.storage.setAlarm(Date.now() + EMPTY_LOBBY_TTL_MS);
     }
+  }
+
+  /** Clean-up alarm: the lobby stayed empty for EMPTY_LOBBY_TTL_MS. */
+  async alarm() {
+    if (this.initialized && ![...this.players.values()].some((p) => p.connected)) this.reset();
   }
 
   private scheduleHostCheck() {
@@ -302,6 +367,7 @@ export class Lobby extends DurableObject<Env> {
       }
     }
     if (p.tracks.length) this.rebuildIndex();
+    this.deleteLibrary(id);
     if (id === this.hostId) this.reassignHost();
     this.afterMembershipChange();
   }
@@ -327,12 +393,212 @@ export class Lobby extends DurableObject<Env> {
     this.played.clear();
     this.recentPicks = [];
     this.endReason = undefined;
+    this.unguessed = [];
     this.index = { groups: [], playerGroups: new Map() };
+    this.taste = { songs: {}, pairs: [] };
+    this.wipeStorage();
   }
 
   private clearTimers() {
-    for (const t of [this.voteTimer, this.hostTimer, this.emptyTimer]) if (t) clearTimeout(t);
-    this.voteTimer = this.hostTimer = this.emptyTimer = undefined;
+    for (const t of [this.voteTimer, this.hostTimer]) if (t) clearTimeout(t);
+    this.voteTimer = this.hostTimer = undefined;
+  }
+
+  // ───────────────────────────── persistence ─────────────────────────────
+
+  private get sql() {
+    return this.ctx.storage.sql;
+  }
+
+  private wipeStorage() {
+    this.lastSaved = '';
+    try {
+      this.sql.exec('DELETE FROM meta');
+      this.sql.exec('DELETE FROM lib');
+    } catch (err) {
+      this.log('storage_failed', { op: 'wipe', error: String(err) }, 'error');
+    }
+    void this.ctx.storage.deleteAlarm();
+  }
+
+  /** Saves the game state (cheap; skipped when nothing changed). Called after every broadcast. */
+  private persist() {
+    if (!this.initialized) return;
+    const r = this.round;
+    const state: SavedState = {
+      v: STATE_VERSION,
+      code: this.code,
+      phase: this.phase,
+      settings: this.settings,
+      hostId: this.hostId,
+      players: [...this.players.values()].map((p) => ({
+        id: p.id,
+        secret: p.secret,
+        name: p.name,
+        avatar: p.avatar,
+        joinedAt: p.joinedAt,
+        score: p.score,
+        disconnectedAt: p.connected ? undefined : p.disconnectedAt,
+      })),
+      kicked: [...this.kicked],
+      round: r && {
+        number: r.number,
+        group: {
+          trackIds: r.group.trackIds,
+          owners: [...r.group.owners].map(([pid, s]) => [pid, [...s]]),
+          tracks: [...r.group.tracks],
+        },
+        track: r.track,
+        endsAt: r.endsAt,
+        votes: [...r.votes],
+        locked: [...r.locked],
+        continued: [...r.continued],
+        waitingFor: [...r.waitingFor],
+        reveal: r.reveal,
+      },
+      roundsPlayed: this.roundsPlayed,
+      played: [...this.played],
+      recentPicks: this.recentPicks,
+      endReason: this.endReason,
+      unguessed: this.unguessed,
+    };
+    const json = JSON.stringify(state);
+    if (json === this.lastSaved) return;
+    try {
+      this.sql.exec("INSERT OR REPLACE INTO meta (key, value) VALUES ('state', ?)", json);
+      this.lastSaved = json;
+    } catch (err) {
+      this.log('storage_failed', { op: 'state', bytes: json.length, error: String(err) }, 'error');
+    }
+  }
+
+  private persistLibrary(p: Player) {
+    const lib: SavedLibrary = { sources: p.sources, kinds: p.kinds, skipped: p.skipped ?? 0, tracks: p.tracks };
+    const json = JSON.stringify(lib);
+    try {
+      this.ctx.storage.transactionSync(() => {
+        this.sql.exec('DELETE FROM lib WHERE player = ?', p.id);
+        for (let i = 0, seq = 0; i < json.length; i += LIB_ROW_CHARS, seq++) {
+          this.sql.exec('INSERT INTO lib (player, seq, data) VALUES (?, ?, ?)', p.id, seq, json.slice(i, i + LIB_ROW_CHARS));
+        }
+      });
+    } catch (err) {
+      this.log('storage_failed', { op: 'library', ...this.who(p.id), bytes: json.length, error: String(err) }, 'error');
+    }
+  }
+
+  private deleteLibrary(id: string) {
+    try {
+      this.sql.exec('DELETE FROM lib WHERE player = ?', id);
+    } catch (err) {
+      this.log('storage_failed', { op: 'delete_library', playerId: id, error: String(err) }, 'error');
+    }
+  }
+
+  /** Brings a lobby back after the Durable Object was restarted (deploy) or evicted. */
+  private restore() {
+    let saved: SavedState | undefined;
+    const libs = new Map<string, SavedLibrary>();
+    try {
+      this.sql.exec('CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+      this.sql.exec(
+        'CREATE TABLE IF NOT EXISTS lib (player TEXT NOT NULL, seq INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (player, seq))',
+      );
+      const row = this.sql.exec<{ value: string }>("SELECT value FROM meta WHERE key = 'state'").toArray()[0];
+      if (!row) return;
+      saved = JSON.parse(row.value) as SavedState;
+      if (saved.v !== STATE_VERSION) {
+        this.wipeStorage();
+        return;
+      }
+      const parts = new Map<string, string[]>();
+      for (const r of this.sql.exec<{ player: string; data: string }>('SELECT player, data FROM lib ORDER BY player, seq')) {
+        let list = parts.get(r.player);
+        if (!list) parts.set(r.player, (list = []));
+        list.push(r.data);
+      }
+      for (const [pid, list] of parts) {
+        try {
+          libs.set(pid, JSON.parse(list.join('')) as SavedLibrary);
+        } catch {
+          this.deleteLibrary(pid); // broken library: that player simply uploads again
+        }
+      }
+    } catch (err) {
+      this.log('restore_failed', { error: String(err) }, 'error');
+      this.wipeStorage();
+      return;
+    }
+
+    const now = Date.now();
+    this.initialized = true;
+    this.code = saved.code;
+    this.phase = saved.phase;
+    this.settings = mergeSettings(DEFAULT_SETTINGS, saved.settings);
+    this.hostId = saved.hostId;
+    this.kicked = new Set(saved.kicked);
+    this.roundsPlayed = saved.roundsPlayed;
+    this.played = new Set(saved.played);
+    this.recentPicks = saved.recentPicks;
+    this.endReason = saved.endReason;
+    this.unguessed = saved.unguessed ?? [];
+    for (const sp of saved.players) {
+      const lib = libs.get(sp.id);
+      const tracks = lib?.tracks ?? [];
+      this.players.set(sp.id, {
+        ...sp,
+        connected: false,
+        disconnectedAt: sp.disconnectedAt ?? now,
+        library: tracks.length ? 'ready' : 'none',
+        loaded: tracks.length,
+        total: tracks.length,
+        skipped: lib?.skipped,
+        logCount: 0,
+        sources: lib?.sources ?? [],
+        kinds: lib?.kinds ?? [],
+        tracks,
+      });
+    }
+    this.rebuildIndex();
+
+    const sr = saved.round;
+    if (sr) {
+      this.round = {
+        number: sr.number,
+        group: {
+          trackIds: sr.group.trackIds,
+          owners: new Map(sr.group.owners.map(([pid, s]) => [pid, new Set(s)])),
+          tracks: new Map(sr.group.tracks),
+        },
+        track: sr.track,
+        endsAt: sr.endsAt,
+        votes: new Map(sr.votes),
+        locked: new Set(sr.locked),
+        continued: new Set(sr.continued),
+        waitingFor: new Set(sr.waitingFor),
+        reveal: sr.reveal,
+      };
+    }
+    if (this.phase === 'voting' && this.round) {
+      this.round.endsAt = Math.max(this.round.endsAt, now + RESTORE_VOTE_GRACE_MS);
+      this.voteTimer = setTimeout(() => this.endVoting(), this.round.endsAt - now + 300);
+    } else if ((this.phase === 'voting' || this.phase === 'reveal') && !this.round) {
+      this.phase = 'lobby';
+    }
+
+    const emptySince = Math.max(...[...this.players.values()].map((p) => p.disconnectedAt ?? now), 0);
+    if (!this.players.size || now - emptySince >= EMPTY_LOBBY_TTL_MS) {
+      this.reset();
+      return;
+    }
+    void this.ctx.storage.setAlarm(emptySince + EMPTY_LOBBY_TTL_MS);
+    this.scheduleHostCheck();
+    this.log('lobby_restored', {
+      players: this.players.size,
+      libraries: libs.size,
+      round: this.round?.number,
+      poolSize: this.index.groups.length,
+    });
   }
 
   private uniqueName(name: string, exceptId?: string): string {
@@ -356,9 +622,13 @@ export class Lobby extends DurableObject<Env> {
       case 'rename':
         p.name = this.uniqueName(cleanName(msg.name), id);
         break;
+      case 'audio':
+        if (!AUDIO_STATUSES.includes(msg.status) || p.audio === msg.status) return;
+        p.audio = msg.status;
+        break;
       case 'lib_progress': {
         const loaded = Math.max(0, Number(msg.loaded) || 0);
-        if (p.library === 'ready' && !p.pending) return;
+        if (p.library === 'ready' && !p.pending && !(msg.fresh && loaded === 0)) return;
         // Late progress from a failed load must not turn "error" back into "loading";
         // a retry always starts with loaded = 0.
         if (p.library === 'error' && loaded > 0) return;
@@ -419,6 +689,7 @@ export class Lobby extends DurableObject<Env> {
         p.library = 'ready';
         p.loaded = p.total = p.tracks.length;
         this.rebuildIndex();
+        this.persistLibrary(p);
         this.log('library_ready', {
           ...this.who(id),
           tracks: p.tracks.length,
@@ -522,6 +793,7 @@ export class Lobby extends DurableObject<Env> {
       if (tracks.length) libs.set(p.id, { sources: p.sources, tracks });
     }
     this.index = buildIndex(libs);
+    this.taste = computeTaste(this.index);
   }
 
   private countKinds(p: Player): Record<string, number> {
@@ -547,6 +819,7 @@ export class Lobby extends DurableObject<Env> {
     this.roundsPlayed = 0;
     this.recentPicks = [];
     this.endReason = undefined;
+    this.unguessed = [];
     if (!this.startRound()) {
       this.sendTo(host, 'no_songs', 'No songs available yet. Wait until at least one library has finished loading.');
       this.phase = 'lobby';
@@ -643,6 +916,10 @@ export class Lobby extends DurableObject<Env> {
     }
 
     r.reveal = { owners, votes, deltas };
+    const picks = Object.values(votes).flat();
+    if (ownerIds.size && picks.length && !picks.some((t) => ownerIds.has(t))) {
+      this.unguessed.push({ track: trackInfo(r.track), owners: [...ownerIds] });
+    }
     this.log('round_revealed', {
       round: r.number,
       owners: owners.map((o) => this.players.get(o.id)?.name),
@@ -659,6 +936,8 @@ export class Lobby extends DurableObject<Env> {
   private checkContinue() {
     const r = this.round;
     if (this.phase !== 'reveal' || !r) return;
+    // Nobody online (everyone dropped, e.g. during a deploy): wait instead of starting rounds for no one.
+    if (![...this.players.values()].some((p) => p.connected)) return;
     const waiting = [...r.waitingFor].filter((id) => !r.continued.has(id) && this.players.get(id)?.connected);
     if (waiting.length === 0) this.advance();
   }
@@ -709,16 +988,11 @@ export class Lobby extends DurableObject<Env> {
           stage: p.library === 'loading' ? p.stage : undefined,
           skipped: p.skipped || undefined,
           hasTop: p.library === 'ready' ? p.tracks.some((t) => t.tr) : undefined,
+          audio: p.audio,
         })),
       round: r && {
         number: r.number,
-        track: {
-          id: r.track.i,
-          name: r.track.n,
-          artists: r.track.a.map((a) => a[1]),
-          album: r.track.al,
-          image: r.track.im,
-        },
+        track: trackInfo(r.track),
         endsAt: r.endsAt,
         locked: [...r.locked],
         voting: [...r.votes.keys()],
@@ -730,6 +1004,8 @@ export class Lobby extends DurableObject<Env> {
       roundsPlayed: this.roundsPlayed,
       poolSize: this.index.groups.length,
       endReason: this.endReason,
+      taste: this.phase === 'lobby' ? { songs: this.taste.songs, pairs: this.taste.pairs } : undefined,
+      unguessed: this.phase === 'finished' ? this.unguessed : undefined,
       serverNow: Date.now(),
     };
   }
@@ -738,6 +1014,7 @@ export class Lobby extends DurableObject<Env> {
     for (const p of this.players.values()) {
       if (p.ws) this.send(p.ws, { t: 'state', state: this.view(p.id) });
     }
+    this.persist();
   }
 
   private send(ws: WebSocket, msg: ServerMsg) {
@@ -764,6 +1041,30 @@ export class Lobby extends DurableObject<Env> {
   }
 }
 
+/** Pairwise song overlap of everyone in the pool. */
+function computeTaste(index: SongIndex): TasteOverlap {
+  const songs: Record<string, number> = {};
+  for (const [pid, groups] of index.playerGroups) {
+    songs[pid] = groups.length;
+  }
+  const shared = new Map<string, number>();
+  for (const g of index.groups) {
+    if (g.owners.size < 2) continue;
+    const ids = [...g.owners.keys()].sort();
+    for (let i = 0; i < ids.length; i++) {
+      for (let j = i + 1; j < ids.length; j++) {
+        const key = `${ids[i]}\n${ids[j]}`;
+        shared.set(key, (shared.get(key) ?? 0) + 1);
+      }
+    }
+  }
+  const pairs = [...shared].map(([key, n]) => {
+    const [a, b] = key.split('\n');
+    return { a, b, shared: n };
+  });
+  return { songs, pairs };
+}
+
 function mergeSettings(cur: Settings, patch: Partial<Settings> | undefined): Settings {
   const next = { ...cur };
   if (!patch || typeof patch !== 'object') return next;
@@ -779,4 +1080,8 @@ function mergeSettings(cur: Settings, patch: Partial<Settings> | undefined): Set
     next[key] = Math.round(Math.min(max, Math.max(min, v)));
   }
   return next;
+}
+
+function trackInfo(t: TrackIn): TrackInfo {
+  return { id: t.i, name: t.n, artists: t.a.map((a) => a[1]), album: t.al, image: t.im };
 }

@@ -59,7 +59,7 @@ export async function fetchProfile(): Promise<Profile> {
   } catch (err) {
     if (err instanceof SpotifyError && err.status === 403) {
       throw new NotRegisteredError(
-        'Your Spotify account is not registered for this app yet. Pick another app, request access, or use your own app.',
+        'Your Spotify account is not registered for this app yet. Pick another app, request access, or use your own developer app.',
       );
     }
     throw err;

@@ -64,7 +64,8 @@ async function tokenRequest(body: Record<string, string>): Promise<Tokens & { ra
   });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok || typeof data.access_token !== 'string') {
-    throw new Error(String(data.error_description ?? data.error ?? `Token request failed (${res.status})`));
+    console.warn('Spotify token request failed', res.status, data.error_description ?? data.error);
+    throw new Error('Spotify login failed. Try again.');
   }
   return {
     clientId: body.client_id,
@@ -82,7 +83,10 @@ export async function handleCallback(): Promise<string> {
   const pending = load<PendingLogin>(PENDING_KEY);
   save(PENDING_KEY, null);
   const error = params.get('error');
-  if (error) throw new Error(error === 'access_denied' ? 'Spotify login was cancelled.' : `Spotify login failed: ${error}`);
+  if (error) {
+    if (error !== 'access_denied') console.warn('Spotify login failed', error);
+    throw new Error(error === 'access_denied' ? 'Spotify login was cancelled.' : 'Spotify login failed. Try again.');
+  }
   const code = params.get('code');
   if (!pending || !code || params.get('state') !== pending.state) {
     throw new Error('Login expired or was started in another tab. Please try again.');

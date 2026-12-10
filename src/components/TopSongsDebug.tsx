@@ -33,7 +33,7 @@ export function TopSongsDialog({
     <dialog ref={ref} class="modal" onClose={onClose}>
       <div class="modal-box flex max-h-[85vh] max-w-2xl flex-col gap-3">
         <div class="flex items-center justify-between gap-2">
-          <h3 class="text-lg font-bold">Top songs · {player.name}</h3>
+          <h3 class="type-wide text-lg">Top songs of {player.name}</h3>
           <span class="badge badge-ghost badge-sm">debug</span>
         </div>
         <div role="tablist" class="tabs tabs-box w-fit">
@@ -50,7 +50,7 @@ export function TopSongsDialog({
               <span class="loading loading-spinner" />
             </div>
           ) : list.length === 0 ? (
-            <p class="py-10 text-center text-sm text-base-content/60">
+            <p class="py-10 text-center text-sm text-base-content/70">
               {tracks.length === 0
                 ? `No top songs from ${player.name}. They may need to reload the page and reconnect Spotify.`
                 : 'No songs in this time range.'}
@@ -59,7 +59,7 @@ export function TopSongsDialog({
             <ul class="list">
               {list.map((t) => (
                 <li key={t.id} class="list-row items-center px-1 py-1.5">
-                  <span class="w-6 text-right font-mono text-sm text-base-content/50">{t.ranks[range]}</span>
+                  <span class="w-6 text-right font-mono text-sm text-base-content/70">{t.ranks[range]}</span>
                   {t.image ? (
                     <img src={t.image} alt="" class="size-10 rounded object-cover" loading="lazy" />
                   ) : (
@@ -67,7 +67,7 @@ export function TopSongsDialog({
                   )}
                   <div class="min-w-0">
                     <div class="truncate text-sm font-medium">{t.name}</div>
-                    <div class="truncate text-xs text-base-content/60">
+                    <div class="truncate text-xs text-base-content/70">
                       {t.artists.join(', ')} · {t.album}
                     </div>
                   </div>

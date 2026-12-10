@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'preact/hooks';
+import type { AudioStatus } from '../../shared/protocol';
 import type { LogFn } from '../spotify/library';
 import { getDevices, playbackErrorMessage, playTrack, type Device } from '../spotify/playback';
 import { load, save } from '../storage';
@@ -10,6 +11,8 @@ export interface Playback {
   devices: Device[];
   deviceId: string;
   loading: boolean;
+  /** Whether this player hears the songs; shown to everyone in the player list. */
+  status: AudioStatus;
   setDeviceId(id: string): void;
   refresh(): Promise<void>;
   play(trackId: string): Promise<void>;
@@ -20,11 +23,14 @@ export function usePlayback(log: LogFn = () => {}): Playback {
   const [devices, setDevices] = useState<Device[]>([]);
   const [deviceId, setDeviceIdState] = useState<string>(() => load<string>('sg.device') ?? '');
   const [loading, setLoading] = useState(false);
+  const [listed, setListed] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const setDeviceId = (id: string) => {
     log('info', 'device selected', { device: id === OFF ? 'off' : id });
     save('sg.device', id);
     setDeviceIdState(id);
+    setFailed(false);
   };
 
   const refresh = useCallback(async () => {
@@ -32,6 +38,7 @@ export function usePlayback(log: LogFn = () => {}): Playback {
     try {
       const list = await getDevices();
       setDevices(list);
+      setListed(true);
       log('info', 'devices', { devices: list.map((d) => `${d.name} (${d.type}${d.is_active ? ', active' : ''})`) });
       const stored = load<string>('sg.device') ?? '';
       // Auto-pick a device if nothing (valid) is selected yet.
@@ -62,8 +69,10 @@ export function usePlayback(log: LogFn = () => {}): Playback {
       const t0 = performance.now();
       try {
         await playTrack(id, trackId);
+        setFailed(false);
         log('info', 'playback started', { trackId, ms: Math.round(performance.now() - t0) });
       } catch (err) {
+        setFailed(true);
         log('warn', 'playback failed', { trackId, error: playbackErrorMessage(err) });
         toast(playbackErrorMessage(err), 'error');
       }
@@ -71,17 +80,21 @@ export function usePlayback(log: LogFn = () => {}): Playback {
     [],
   );
 
-  return { devices, deviceId, loading, setDeviceId, refresh, play };
+  // Until the device list arrived, a stored device counts as fine.
+  const known = !listed || devices.some((d) => d.id === deviceId);
+  const status: AudioStatus = deviceId === OFF ? 'off' : !deviceId || !known ? 'none' : failed ? 'failed' : 'ok';
+
+  return { devices, deviceId, loading, status, setDeviceId, refresh, play };
 }
 
 export function PlaybackCard({ playback, currentTrackId }: { playback: Playback; currentTrackId?: string }) {
   const { devices, deviceId, loading, setDeviceId, refresh, play } = playback;
   const missing = deviceId && deviceId !== OFF && !devices.some((d) => d.id === deviceId);
   return (
-    <div class="card card-border bg-base-100">
+    <section class="card bg-base-100 shadow-surface">
       <div class="card-body gap-2 p-4">
         <div class="flex items-center justify-between">
-          <h3 class="card-title text-base">Playback device</h3>
+          <h2 class="type-wide text-lg">Playback device</h2>
           <div class="tooltip tooltip-left" data-tip="Refresh devices">
             <button class="btn btn-ghost btn-xs btn-circle" onClick={() => void refresh()} disabled={loading} aria-label="Refresh devices">
               {loading ? <span class="loading loading-spinner loading-xs" /> : <IconRefresh class="size-4" />}
@@ -100,7 +113,7 @@ export function PlaybackCard({ playback, currentTrackId }: { playback: Playback;
           <option value={OFF}>Don't play on my side</option>
         </select>
         {!devices.length && (
-          <p class="text-xs text-base-content/60">
+          <p class="text-xs text-base-content/70">
             Open Spotify on a device, then refresh.
           </p>
         )}
@@ -111,6 +124,6 @@ export function PlaybackCard({ playback, currentTrackId }: { playback: Playback;
           </button>
         )}
       </div>
-    </div>
+    </section>
   );
 }

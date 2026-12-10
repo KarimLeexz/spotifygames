@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useContext, useEffect, useState } from 'preact/hooks';
 import {
   SETTINGS_LIMITS,
   SOURCE_KINDS,
@@ -8,9 +8,26 @@ import {
   type PublicPlayer,
   type Settings,
   type TrackInfo,
+  type UnguessedSong,
 } from '../../shared/protocol';
 import { spotify } from '../spotify/api';
-import { Avatar, IconCheck, IconCrown, IconDisc, IconHeart, IconList, IconMusic, IconX } from './ui';
+import {
+  Avatar,
+  IconCheck,
+  IconDisc,
+  IconHeart,
+  IconList,
+  IconTrend,
+  IconMusic,
+  IconSpeakerX,
+  IconX,
+  PlayerOrderContext,
+  playerLabel,
+  SleeveStack,
+  type PlayerLabel,
+  useConfirm,
+  usePlayerLabel,
+} from './ui';
 
 interface PanelProps {
   view: LobbyView;
@@ -20,56 +37,37 @@ interface PanelProps {
 
 const playerName = (view: LobbyView, id: string) => view.players.find((p) => p.id === id)?.name ?? 'Someone who left';
 
+/** Shared surface for the main column. */
+const SURFACE = 'card bg-base-100 shadow-surface';
+
 // ───────────────────────────── sources (where a song was found) ─────────────────────────────
 
-const MAX_PILLS = 4;
-
-function PillGroup({ label, icon, items, color }: { label: string; icon: ComponentChildren; items: string[]; color: string }) {
-  if (!items.length) return null;
-  const shown = items.slice(0, MAX_PILLS);
-  const hidden = items.slice(MAX_PILLS);
-  return (
-    <div class="flex flex-wrap items-center gap-1">
-      <span class="mr-0.5 flex items-center gap-1 text-xs text-base-content/60">
-        {icon}
-        {label}
-      </span>
-      {shown.map((name) => (
-        <span key={name} class={`badge badge-soft badge-sm ${color} max-w-56`}>
-          <span class="truncate">{name}</span>
-        </span>
-      ))}
-      {hidden.length > 0 && (
-        <span class="tooltip" data-tip={hidden.join(', ')}>
-          <span class="badge badge-ghost badge-sm">+{hidden.length} more</span>
-        </span>
-      )}
-    </div>
-  );
+/** "A, B +3" */
+function shortList(items: string[]) {
+  return items.length > 2 ? `${items.slice(0, 2).join(', ')} +${items.length - 2}` : items.join(', ');
 }
 
-/** Groups "Liked Songs", "Album · X", "Playlist · Y" into tidy pill rows. */
-export function SourceList({ sources }: { sources: string[] }) {
-  const liked = sources.includes('Liked Songs');
-  const albums = sources.filter((s) => s.startsWith('Album · ')).map((s) => s.slice(8));
-  const playlists = sources.filter((s) => s.startsWith('Playlist · ')).map((s) => s.slice(11));
-  const top = sources.filter((s) => s.startsWith('Top Songs · ')).map((s) => s.slice(12));
+/** One muted line: "♥ Liked Songs  ◎ After Hours  ≡ Car, Gym 2024". The full list is in the tooltip. */
+function SourceLine({ sources }: { sources: string[] }) {
+  const pick = (prefix: string) => sources.filter((s) => s.startsWith(prefix)).map((s) => s.slice(prefix.length));
+  const groups = [
+    { icon: <IconHeart class="size-3.5" />, label: 'Liked Songs', items: sources.includes('Liked Songs') ? ['Liked Songs'] : [] },
+    { icon: <IconTrend class="size-3.5" />, label: 'Top songs', items: pick('Top Songs · ') },
+    { icon: <IconDisc class="size-3.5" />, label: 'Albums', items: pick('Album · ') },
+    { icon: <IconList class="size-3.5" />, label: 'Playlists', items: pick('Playlist · ') },
+  ].filter((g) => g.items.length);
+  const full = groups.map((g) => (g.label === 'Liked Songs' ? g.label : `${g.label}: ${g.items.join(', ')}`)).join(' · ');
   return (
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
-      {liked && (
-        <span class="badge badge-soft badge-sm badge-secondary">
-          <IconHeart class="size-3" /> Liked Songs
+    <p class="flex min-w-0 items-center gap-3 overflow-hidden text-sm whitespace-nowrap text-base-content/70" title={full}>
+      {groups.map((g) => (
+        <span key={g.label} class="flex shrink-0 items-center gap-1 last:min-w-0 last:shrink">
+          <span class="shrink-0" aria-label={g.label === 'Liked Songs' ? undefined : g.label}>
+            {g.icon}
+          </span>
+          <span class="truncate">{g.label === 'Top songs' ? `Top ${g.items.join(', ')}` : g.label === 'Liked Songs' ? 'Liked' : shortList(g.items)}</span>
         </span>
-      )}
-      <PillGroup label="Top songs" icon={<IconCrown class="size-3.5" />} items={top} color="badge-warning" />
-      <PillGroup label={albums.length > 1 ? 'Albums' : 'Album'} icon={<IconDisc class="size-3.5" />} items={albums} color="badge-accent" />
-      <PillGroup
-        label={playlists.length > 1 ? 'Playlists' : 'Playlist'}
-        icon={<IconList class="size-3.5" />}
-        items={playlists}
-        color="badge-info"
-      />
-    </div>
+      ))}
+    </p>
   );
 }
 
@@ -80,14 +78,12 @@ function NumberSetting({
   hint,
   field,
   settings,
-  disabled,
   onCommit,
 }: {
   label: string;
   hint?: string;
   field: keyof typeof SETTINGS_LIMITS;
   settings: Settings;
-  disabled: boolean;
   onCommit: (patch: Partial<Settings>) => void;
 }) {
   const [value, setValue] = useState(String(settings[field]));
@@ -100,14 +96,13 @@ function NumberSetting({
   };
   return (
     <fieldset class="fieldset">
-      <legend class="fieldset-legend">{label}</legend>
+      <legend class="fieldset-legend font-medium">{label}</legend>
       <input
         type="number"
-        class="input w-full"
+        class="input type-wide w-full tabular-nums"
         min={min}
         max={max}
         value={value}
-        disabled={disabled}
         onInput={(e) => setValue(e.currentTarget.value)}
         onChange={commit}
         onKeyDown={(e) => e.key === 'Enter' && commit()}
@@ -117,83 +112,105 @@ function NumberSetting({
   );
 }
 
+/** The host edits the settings; everyone else gets them as a read-only summary. */
 function SettingsCard({ view, isHost, send }: PanelProps) {
   const s = view.settings;
+  if (!isHost) return <SettingsSummary settings={s} />;
   const update = (patch: Partial<Settings>) => send({ t: 'settings', settings: patch });
-  const disabled = !isHost;
   return (
-    <div class="card card-border bg-base-100">
-      <div class="card-body">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <h2 class="card-title">Lobby settings</h2>
-          {!isHost && <span class="badge badge-ghost">Only the host can change these</span>}
-        </div>
+    <section class={SURFACE}>
+      <div class="card-body gap-4 p-5 sm:p-7">
+        <h2 class="type-wide text-xl">Settings</h2>
         <fieldset class="fieldset">
-          <legend class="fieldset-legend">Game ends after</legend>
-          <div role="tablist" class="tabs tabs-box w-fit">
-            <button
-              role="tab"
-              aria-selected={s.mode === 'rounds'}
-              class={`tab ${s.mode === 'rounds' ? 'tab-active' : ''} ${disabled ? 'tab-disabled' : ''}`}
-              disabled={disabled}
-              onClick={() => update({ mode: 'rounds' })}
-            >
-              Number of rounds
-            </button>
-            <button
-              role="tab"
-              aria-selected={s.mode === 'score'}
-              class={`tab ${s.mode === 'score' ? 'tab-active' : ''} ${disabled ? 'tab-disabled' : ''}`}
-              disabled={disabled}
-              onClick={() => update({ mode: 'score' })}
-            >
-              Target score
-            </button>
+          <legend class="fieldset-legend font-medium">Game ends after</legend>
+          <div class="join">
+            <input
+              type="radio"
+              name="end-mode"
+              class="btn join-item"
+              aria-label="Number of rounds"
+              checked={s.mode === 'rounds'}
+              onChange={() => update({ mode: 'rounds' })}
+            />
+            <input
+              type="radio"
+              name="end-mode"
+              class="btn join-item"
+              aria-label="Target score"
+              checked={s.mode === 'score'}
+              onChange={() => update({ mode: 'score' })}
+            />
           </div>
         </fieldset>
         <div class="grid grid-cols-2 gap-x-4 sm:grid-cols-4">
           {s.mode === 'rounds' ? (
-            <NumberSetting label="Rounds" field="rounds" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Rounds" field="rounds" settings={s} onCommit={update} />
           ) : (
-            <NumberSetting label="Target score" field="targetScore" settings={s} disabled={disabled} onCommit={update} />
+            <NumberSetting label="Target score" field="targetScore" settings={s} onCommit={update} />
           )}
-          <NumberSetting label="Correct guess" field="correctPoints" settings={s} disabled={disabled} onCommit={update} />
-          <NumberSetting label="Wrong guess (−)" field="wrongPoints" settings={s} disabled={disabled} onCommit={update} />
-          <NumberSetting label="Vote time (s)" field="voteSeconds" settings={s} disabled={disabled} onCommit={update} />
+          <NumberSetting label="Correct guess" field="correctPoints" settings={s} onCommit={update} />
+          <NumberSetting label="Wrong guess (−)" field="wrongPoints" settings={s} onCommit={update} />
+          <NumberSetting label="Vote time (s)" field="voteSeconds" settings={s} onCommit={update} />
         </div>
-        <SourceToggles view={view} disabled={disabled} onChange={(sources) => update({ sources })} />
+        <SourceToggles view={view} onChange={(sources) => update({ sources })} />
       </div>
-    </div>
+    </section>
+  );
+}
+
+function SettingsSummary({ settings: s }: { settings: Settings }) {
+  const items: [string, string][] = [
+    s.mode === 'rounds' ? ['Rounds', String(s.rounds)] : ['Target score', String(s.targetScore)],
+    ['Correct guess', `+${s.correctPoints}`],
+    ['Wrong guess', `−${s.wrongPoints}`],
+    ['Vote time', `${s.voteSeconds} s`],
+  ];
+  const on = SOURCE_KINDS.filter((k) => s.sources.includes(k.kind));
+  const tops = on.filter((k) => k.kind.startsWith('top_')).map((k) => k.label.split('· ')[1]);
+  const sources = [...on.filter((k) => !k.kind.startsWith('top_')).map((k) => k.label), ...(tops.length ? [`Top songs (${tops.join(', ')})`] : [])];
+  return (
+    <section class="rounded-box border border-base-300 p-5 sm:p-6">
+      <h2 class="type-wide mb-3 text-lg">Settings</h2>
+      <dl class="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4">
+        {items.map(([label, value]) => (
+          <div key={label}>
+            <dt class="text-sm text-base-content/70">{label}</dt>
+            <dd class="type-wide text-xl tabular-nums">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <p class="mt-4 text-sm text-pretty text-base-content/70">Songs from {sources.join(', ')}</p>
+    </section>
   );
 }
 
 /** Which parts of everyone's library count for the game. */
-function SourceToggles({ view, disabled, onChange }: { view: LobbyView; disabled: boolean; onChange: (sources: Settings['sources']) => void }) {
+function SourceToggles({ view, onChange }: { view: LobbyView; onChange: (sources: Settings['sources']) => void }) {
   const enabled = view.settings.sources;
   const topOn = enabled.some((k) => k.startsWith('top_'));
   const noTop = view.players.filter((p) => p.library === 'ready' && p.hasTop === false);
   return (
     <fieldset class="fieldset">
-      <legend class="fieldset-legend">Songs that count</legend>
-      <div class="grid gap-2 sm:grid-cols-2">
+      <legend class="fieldset-legend font-medium">Songs that count</legend>
+      <div class="grid gap-x-6 sm:grid-cols-2">
         {SOURCE_KINDS.map(({ kind, label, hint }) => {
           const on = enabled.includes(kind);
           return (
             <label
               key={kind}
-              class={`flex items-center gap-3 rounded-box border border-base-300 px-3 py-2 ${disabled ? '' : 'cursor-pointer hover:bg-base-200'}`}
+              class="flex cursor-pointer items-center gap-3 border-b border-base-300/70 py-2.5"
             >
+              <span class="flex min-w-0 flex-1 flex-col">
+                <span class={`text-sm ${on ? 'font-medium' : 'text-base-content/70'}`}>{label}</span>
+                {hint && <span class="text-xs text-base-content/70">{hint}</span>}
+              </span>
               <input
                 type="checkbox"
                 class="toggle toggle-primary toggle-sm"
                 checked={on}
-                disabled={disabled || (on && enabled.length === 1)}
+                disabled={on && enabled.length === 1}
                 onChange={() => onChange(on ? enabled.filter((k) => k !== kind) : [...enabled, kind])}
               />
-              <span class="flex min-w-0 flex-col">
-                <span class="text-sm">{label}</span>
-                {hint && <span class="text-xs text-base-content/50">{hint}</span>}
-              </span>
             </label>
           );
         })}
@@ -211,64 +228,129 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
   const ready = view.players.filter((p) => p.library === 'ready');
   const loading = view.players.filter((p) => p.library === 'loading' || p.library === 'uploading' || p.library === 'none');
   const s = view.settings;
+  const deaf = view.players.filter((p) => p.connected && (p.audio === 'none' || p.audio === 'failed'));
   return (
-    <div class="flex flex-col gap-4">
-      <div class="card card-border bg-base-100">
-        <div class="card-body">
-          <h2 class="card-title">How to play</h2>
-          <ul class="steps steps-vertical">
-            <li class="step step-neutral">A random song from someone's library plays on everyone's Spotify</li>
-            <li class="step step-neutral">Pick everyone you think has it saved — yourself included</li>
-            <li class="step step-neutral">
-              +{s.correctPoints} per right person, −{s.wrongPoints} per wrong one. Votes stay hidden until time is up
-            </li>
-          </ul>
-        </div>
-      </div>
-
-      <SettingsCard view={view} isHost={isHost} send={send} />
-
-      <div class="card card-border bg-base-100">
-        <div class="card-body gap-4">
-          <div class="stats stats-vertical sm:stats-horizontal">
-            <div class="stat">
-              <div class="stat-title">Libraries ready</div>
-              <div class="stat-value">
-                {ready.length}
-                <span class="text-base-content/40">/{view.players.length}</span>
-              </div>
-              <div class="stat-desc truncate">{loading.length ? `Loading: ${loading.map((p) => p.name).join(', ')}` : 'Everyone is ready'}</div>
-            </div>
-            <div class="stat">
-              <div class="stat-title">Songs in the pool</div>
-              <div class="stat-value">{view.poolSize.toLocaleString()}</div>
-            </div>
-            <div class="stat">
-              <div class="stat-title">Game length</div>
-              <div class="stat-value">{s.mode === 'rounds' ? s.rounds : s.targetScore}</div>
-              <div class="stat-desc">{s.mode === 'rounds' ? 'rounds' : 'points to win'}</div>
-            </div>
+    <div class="flex flex-col gap-6">
+      <section class={SURFACE}>
+        <div class="card-body gap-5 p-5 sm:flex-row sm:items-center sm:p-7">
+          <div class="min-w-0 flex-1">
+            <p class="type-display text-4xl sm:text-5xl">
+              <span class="tabular-nums">{view.poolSize.toLocaleString()}</span> songs
+            </p>
+            <p class="mt-2 text-base-content/70">
+              {ready.length} of {view.players.length} {view.players.length === 1 ? 'library' : 'libraries'} ready,{' '}
+              {s.mode === 'rounds' ? `${s.rounds} rounds` : `first to ${s.targetScore} points`}
+            </p>
+            <p class="mt-1 text-sm text-base-content/70">
+              Guess who has each song saved: +{s.correctPoints} per right person, −{s.wrongPoints} per wrong one
+            </p>
+            {loading.length > 0 && (
+              <p class="mt-1 flex items-center gap-2 truncate text-sm text-base-content/70">
+                <span class="loading loading-dots loading-xs" />
+                Loading {loading.map((p) => p.name).join(', ')}
+              </p>
+            )}
           </div>
-          <div class="card-actions items-center justify-end">
-            {isHost ? (
+          {isHost ? (
+            <div class="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
               <div class="aura aura-glow text-primary">
-                <button class="btn btn-primary btn-lg" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
+                <button class="btn btn-primary btn-lg w-full px-8 sm:w-auto" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
                   Start game
                 </button>
               </div>
-            ) : (
-              <span class="flex items-center gap-2 text-sm text-base-content/60">
-                <span class="loading loading-dots loading-sm" /> Waiting for the host to start
-              </span>
-            )}
-          </div>
+              {deaf.length > 0 && (
+                <p class="flex items-center gap-1.5 text-sm text-warning" title={deaf.map((p) => p.name).join(', ')}>
+                  <IconSpeakerX class="size-4 shrink-0" />
+                  {deaf.length === 1 ? `${deaf[0].name} can't hear yet` : `${deaf.length} can't hear yet`}
+                </p>
+              )}
+            </div>
+          ) : (
+            <span class="flex shrink-0 items-center gap-2 text-sm text-base-content/70">
+              <span class="loading loading-dots loading-sm" /> Waiting for the host to start
+            </span>
+          )}
         </div>
-      </div>
+      </section>
+
+      <TasteCard view={view} />
+
+      <SettingsCard view={view} isHost={isHost} send={send} />
     </div>
   );
 }
 
-// ───────────────────────────── track card ─────────────────────────────
+const HOT = 70;
+
+/** How many songs each pair of players has in common, as % of the smaller library. */
+function TasteCard({ view }: { view: LobbyView }) {
+  const t = view.taste;
+  const players = view.players.filter((p) => (t?.songs[p.id] ?? 0) > 0);
+  if (!t || players.length < 2) return null;
+  const shared = new Map(t.pairs.map((x) => [`${x.a}\n${x.b}`, x.shared]));
+  const common = (a: string, b: string) => shared.get(a < b ? `${a}\n${b}` : `${b}\n${a}`) ?? 0;
+
+  return (
+    <section class={SURFACE}>
+      <div class="card-body gap-3 p-5 sm:p-7">
+        <div>
+          <h2 class="type-wide text-xl">Taste overlap</h2>
+          <p class="text-sm text-base-content/70">% of the smaller library in common</p>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="table table-sm w-auto border-separate border-spacing-1">
+            <thead>
+              <tr>
+                <th />
+                {players.map((p) => (
+                  <th key={p.id} class="text-center" title={p.name}>
+                    <div class="flex justify-center">
+                      <Avatar name={p.name} src={p.avatar} size="size-8" />
+                    </div>
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {players.map((row) => (
+                <tr key={row.id}>
+                  <th class="pl-0">
+                    <div class="flex items-center gap-2">
+                      <Avatar name={row.name} src={row.avatar} size="size-8" />
+                      <span class="max-w-32 truncate font-medium">{row.name}</span>
+                    </div>
+                  </th>
+                  {players.map((col) => {
+                    if (col.id === row.id) {
+                      return <td key={col.id} class="rounded-field bg-base-200" aria-label="Same player" />;
+                    }
+                    const n = common(row.id, col.id);
+                    const pct = Math.round((n / Math.min(t.songs[row.id], t.songs[col.id])) * 100);
+                    // Text has to stay readable: hot cells are solid primary, the rest a tint under normal text.
+                    const hot = pct >= HOT;
+                    const fill = hot ? 100 : Math.max(6, (pct / HOT) * 40);
+                    return (
+                      <td
+                        key={col.id}
+                        class={`type-wide min-w-14 rounded-field text-center tabular-nums ${hot ? 'text-primary-content' : ''}`}
+                        style={{ backgroundColor: `color-mix(in oklab, var(--color-primary) ${fill}%, transparent)` }}
+                        title={`${row.name} & ${col.name}: ${n.toLocaleString()} songs in common`}
+                      >
+                        {pct}%
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+// ───────────────────────────── round stage ─────────────────────────────
 
 const coverCache = new Map<string, Promise<string | undefined>>();
 
@@ -297,39 +379,93 @@ function useCover(track: TrackInfo): string | undefined {
   return url;
 }
 
-function Cover({ track, size }: { track: TrackInfo; size: string }) {
-  const src = useCover(track);
-  return src ? (
-    <div class="relative shrink-0">
-      {/* blurred copy of the cover as a soft glow behind it */}
-      <img src={src} alt="" aria-hidden="true" class={`absolute inset-0 ${size} scale-110 rounded-box object-cover opacity-50 blur-xl`} />
-      <img src={src} alt={`Cover of ${track.album}`} class={`relative ${size} rounded-box object-cover shadow-lg`} />
-    </div>
-  ) : (
-    <div class={`flex ${size} shrink-0 items-center justify-center rounded-box bg-base-300`}>
-      <IconMusic class="size-8 opacity-40" />
+/** Main surface of a round, tinted by the song's cover. */
+function Stage({ cover, children }: { cover?: string; children: ComponentChildren }) {
+  return (
+    <section class={`${SURFACE} relative isolate overflow-clip`}>
+      {cover && <div class="stage-art" style={{ backgroundImage: `url("${cover}")` }} aria-hidden="true" />}
+      <div class="stage-veil" aria-hidden="true" />
+      <div class="card-body relative gap-6 p-5 sm:p-7">{children}</div>
+    </section>
+  );
+}
+
+/** Bottom row of a round; sticks to the bottom of the window so the main button is always in reach. */
+function ActionBar({ children }: { children: ComponentChildren }) {
+  return (
+    <div class="sticky bottom-0 z-20 -mx-5 -mb-5 flex flex-col gap-3 rounded-b-box border-t border-base-content/10 bg-base-100/85 px-5 py-4 backdrop-blur-md sm:-mx-7 sm:-mb-7 sm:flex-row sm:items-center sm:px-7">
+      {children}
     </div>
   );
 }
 
-/** Compact song header: cover, round label, title, artists · album, and an optional element on the right. */
-function TrackCard({ track, label, aside }: { track: TrackInfo; label: string; aside?: ComponentChildren }) {
+/** Little equalizer that bounces while the song plays. */
+function Equalizer({ playing }: { playing: boolean }) {
   return (
-    <div class="flex items-center gap-4">
-      <Cover track={track} size="size-20 sm:size-24" />
-      <div class="min-w-0 flex-1">
-        <div class="text-xs font-medium tracking-wide text-base-content/50 uppercase">{label}</div>
-        <div class="line-clamp-2 text-xl font-bold sm:text-2xl" title={track.name}>
-          {track.name}
-        </div>
-        <div class="truncate text-sm text-base-content/70">
-          {track.artists.join(', ')}
-          <span class="text-base-content/40"> · {track.album}</span>
-        </div>
+    <span class={`eq text-primary ${playing ? '' : 'is-paused'}`} aria-hidden="true">
+      <i />
+      <i />
+      <i />
+      <i />
+    </span>
+  );
+}
+
+const SLEEVE = {
+  voting: 'clamp(8rem, 16vw, 10.5rem)',
+  reveal: 'clamp(7rem, 13vw, 8.5rem)',
+};
+
+/** Sleeve with the record, round label, title, artists and album. */
+function TrackHero({
+  track,
+  cover,
+  size,
+  label,
+  peek,
+  fromPeek,
+  spinning,
+  owners,
+  sticker,
+}: {
+  track: TrackInfo;
+  cover?: string;
+  size: string;
+  label: ComponentChildren;
+  peek: number;
+  fromPeek?: number;
+  spinning?: boolean;
+  owners?: PlayerLabel[];
+  sticker?: ComponentChildren;
+}) {
+  return (
+    <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:gap-7">
+      <div class="relative self-start sm:self-auto">
+        <SleeveStack size={size} peek={peek} fromPeek={fromPeek} spinning={spinning} owners={owners}>
+          {cover ? (
+            <img src={cover} alt={`Cover of ${track.album}`} />
+          ) : (
+            <div class="grid h-full place-items-center bg-base-300">
+              <IconMusic class="size-10 opacity-40" />
+            </div>
+          )}
+        </SleeveStack>
+        {sticker}
       </div>
-      {aside}
+      <div class="min-w-0 flex-1 sm:pr-16">
+        <div class="mb-2 flex items-center gap-2 text-sm font-medium text-base-content/70">{label}</div>
+        <h2 class="type-display line-clamp-2 pb-1 text-3xl sm:text-4xl" title={track.name}>
+          {track.name}
+        </h2>
+        <p class="mt-1.5 truncate text-lg font-medium">{track.artists.join(', ')}</p>
+        <p class="truncate text-sm text-base-content/75">{track.album}</p>
+      </div>
     </div>
   );
+}
+
+function roundLabel(view: LobbyView, n: number) {
+  return view.settings.mode === 'rounds' ? `Round ${n} of ${view.settings.rounds}` : `Round ${n}, first to ${view.settings.targetScore}`;
 }
 
 // ───────────────────────────── voting ─────────────────────────────
@@ -343,10 +479,6 @@ function useNow(interval = 250) {
   return now;
 }
 
-function roundLabel(view: LobbyView, n: number) {
-  return view.settings.mode === 'rounds' ? `Round ${n} of ${view.settings.rounds}` : `Round ${n} · first to ${view.settings.targetScore}`;
-}
-
 function Timer({ left, total }: { left: number; total: number }) {
   const seconds = Math.min(999, Math.ceil(left / 1000));
   const pct = Math.round((left / total) * 100);
@@ -354,14 +486,18 @@ function Timer({ left, total }: { left: number; total: number }) {
   return (
     <div
       class={`radial-progress ${color} transition-colors`}
-      style={`--value:${pct};--size:4.5rem;--thickness:5px;`}
+      style={`--value:${pct};--size:3.75rem;--thickness:4px;`}
       aria-valuenow={pct}
+      aria-valuetext={`${seconds} seconds left`}
       role="progressbar"
+      aria-label="Time left"
     >
-      <span class="countdown font-mono text-2xl font-bold">
-        <span style={`--value:${seconds};`} aria-live="polite" aria-label={String(seconds)}>
-          {seconds}
-        </span>
+      <span class="countdown type-wide text-xl" aria-hidden="true">
+        <span style={`--value:${seconds};`}>{seconds}</span>
+      </span>
+      {/* Screen readers hear the clock only when it gets close, not every second. */}
+      <span class="sr-only" aria-live="polite">
+        {seconds === 10 || seconds === 5 ? `${seconds} seconds left` : ''}
       </span>
     </div>
   );
@@ -388,13 +524,29 @@ function LockedAvatars({ players }: { players: PublicPlayer[] }) {
 
 export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { clockOffset: number }) {
   const r = view.round!;
+  const cover = useCover(r.track);
   const [selected, setSelected] = useState<string[]>(r.myVote);
   useEffect(() => setSelected(r.myVote), [r.number]);
   const now = useNow();
   const total = view.settings.voteSeconds * 1000;
   const left = Math.max(0, r.endsAt - (now + clockOffset));
   const connected = view.players.filter((p) => p.connected);
-  const locked = view.players.filter((p) => r.locked.includes(p.id));
+  const locked = connected.filter((p) => r.locked.includes(p.id));
+  const lockedOnline = locked.length;
+  const me = view.players.find((p) => p.id === view.you);
+  const hearing = left > 0 && (me?.audio ?? 'ok') === 'ok';
+  const [confirmDialog, confirm] = useConfirm();
+  const endVoting = async () => {
+    const open = connected.length - lockedOnline;
+    const ok =
+      open <= 0 ||
+      (await confirm({
+        title: 'End voting now?',
+        text: `${open} ${open === 1 ? "player hasn't" : "players haven't"} locked in yet.`,
+        confirmLabel: 'End voting',
+      }));
+    if (ok) send({ t: 'skip_wait' });
+  };
 
   const toggle = (id: string) => {
     if (r.myLocked) return;
@@ -404,60 +556,78 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
   };
 
   return (
-    <div class="card card-border bg-base-100">
-      <div class="card-body gap-5">
-        <TrackCard track={r.track} label={roundLabel(view, r.number)} aside={<Timer left={left} total={total} />} />
+    <Stage cover={cover}>
+      <div class="absolute top-5 right-5 z-10 sm:top-7 sm:right-7">
+        <Timer left={left} total={total} />
+      </div>
 
-        <div>
-          <h3 class="mb-3 text-lg font-semibold">Who has this song saved?</h3>
+      <TrackHero
+        key={r.number}
+        track={r.track}
+        cover={cover}
+        size={SLEEVE.voting}
+        label={
+          <>
+            <Equalizer playing={hearing} />
+            {roundLabel(view, r.number)}
+          </>
+        }
+        peek={0.45}
+        fromPeek={0}
+        spinning={hearing}
+      />
 
-          <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
-            {view.players.map((p) => {
-              const on = selected.includes(p.id);
-              return (
-                <button
-                  key={p.id}
-                  class={`btn btn-lg h-auto justify-start gap-3 py-2 ${on ? 'btn-secondary' : 'btn-soft'} ${!p.connected ? 'opacity-60' : ''}`}
-                  disabled={r.myLocked}
-                  onClick={() => toggle(p.id)}
-                  aria-pressed={on}
-                >
-                  <Avatar name={p.name} src={p.avatar} size="size-8" />
-                  <span class="truncate text-base">{p.name}</span>
-                  {on && <IconCheck class="ml-auto size-5" />}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <button class="btn btn-primary" disabled={r.myLocked} onClick={() => send({ t: 'lock' })}>
-            {r.myLocked ? (
-              <>
-                <IconCheck class="size-4" /> Locked in
-              </>
-            ) : selected.length ? (
-              `Lock in ${selected.length} pick${selected.length > 1 ? 's' : ''}`
-            ) : (
-              'Lock in (no vote)'
-            )}
-          </button>
-          <div class="flex items-center gap-2 text-sm text-base-content/60">
-            <LockedAvatars players={locked} />
-            <span>
-              {r.locked.length} / {connected.length} locked in
-            </span>
-          </div>
-          <div class="hidden flex-1 sm:block" />
-          {isHost && (
-            <button class="btn btn-ghost btn-sm" onClick={() => send({ t: 'skip_wait' })}>
-              End voting now
-            </button>
-          )}
+      <div>
+        <h3 class="type-wide mb-3 text-xl">Who has this song saved?</h3>
+        <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {view.players.map((p) => {
+            const on = selected.includes(p.id);
+            return (
+              <button
+                key={p.id}
+                class={`btn h-auto min-h-12 justify-start gap-3 py-1 pr-4 pl-1 ${
+                  on ? 'btn-primary' : 'border-base-300 bg-base-100/85 hover:border-base-content/30'
+                } ${r.myLocked ? 'pointer-events-none' : ''} ${r.myLocked && !on ? 'opacity-50' : ''} ${!p.connected ? 'opacity-75' : ''}`}
+                aria-disabled={r.myLocked}
+                onClick={() => toggle(p.id)}
+                aria-pressed={on}
+              >
+                <Avatar name={p.name} src={p.avatar} size="size-9" />
+                <span class="truncate text-base">{p.name}</span>
+                {on && <IconCheck class="ml-auto size-5 shrink-0" />}
+              </button>
+            );
+          })}
         </div>
       </div>
-    </div>
+
+      <ActionBar>
+        <button class="btn btn-secondary btn-lg" disabled={r.myLocked} onClick={() => send({ t: 'lock' })}>
+          {r.myLocked ? (
+            <>
+              <IconCheck class="size-5" /> Locked in
+            </>
+          ) : selected.length ? (
+            `Lock in ${selected.length} pick${selected.length > 1 ? 's' : ''}`
+          ) : (
+            'Lock in (no vote)'
+          )}
+        </button>
+        <div class="flex items-center gap-2 text-sm text-base-content/70">
+          <LockedAvatars players={locked} />
+          <span class="tabular-nums">
+            {lockedOnline} / {connected.length} locked in
+          </span>
+        </div>
+        <div class="hidden flex-1 sm:block" />
+        {isHost && (
+          <button class="btn btn-ghost btn-sm" onClick={() => void endVoting()}>
+            End voting now
+          </button>
+        )}
+      </ActionBar>
+      {confirmDialog}
+    </Stage>
   );
 }
 
@@ -465,90 +635,110 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
 
 function Delta({ value }: { value: number }) {
   const cls = value > 0 ? 'badge-success' : value < 0 ? 'badge-error' : 'badge-ghost';
-  return <span class={`badge badge-soft font-mono font-semibold ${cls}`}>{value > 0 ? `+${value}` : value}</span>;
+  return <span class={`badge badge-soft type-wide tabular-nums ${cls}`}>{value > 0 ? `+${value}` : value}</span>;
+}
+
+/** Your points for the round, stuck onto the sleeve like a price tag. */
+function ScoreSticker({ value }: { value: number }) {
+  const color = value > 0 ? 'bg-secondary text-secondary-content' : value < 0 ? 'bg-error text-error-content' : 'bg-base-300 text-base-content';
+  return (
+    <div
+      class={`sticker pop absolute -bottom-4 -left-4 z-10 size-16 sm:size-18 ${color}`}
+      role="img"
+      aria-label={`You got ${value} points this round`}
+    >
+      <span class="flex flex-col items-center leading-none">
+        <span class="text-xl sm:text-2xl">{value > 0 ? `+${value}` : value}</span>
+        <span class="mt-0.5 text-[0.7rem] font-bold tracking-normal">you</span>
+      </span>
+    </div>
+  );
 }
 
 export function RevealPanel({ view, isHost, send }: PanelProps) {
   const r = view.round!;
   const rev = r.reveal!;
+  const cover = useCover(r.track);
   const owners = new Set(rev.owners.map((o) => o.id));
   const meWaiting = r.waitingFor.includes(view.you);
   const myDelta = rev.deltas[view.you] ?? 0;
+  const order = useContext(PlayerOrderContext);
+  const ownerLabels = rev.owners.map((o) => playerLabel(view.players.find((p) => p.id === o.id)?.name ?? o.id, order));
   const voters = view.players
     .map((p) => ({ p, picks: rev.votes[p.id] ?? [], delta: rev.deltas[p.id] ?? 0 }))
     .sort((a, b) => b.delta - a.delta || b.p.score - a.p.score);
 
   return (
-    <div class="card card-border bg-base-100">
-      <div class="card-body gap-4">
-        <TrackCard
-          track={r.track}
-          label={`${roundLabel(view, r.number)} · Results`}
-          aside={
-            <div class="flex flex-col items-end gap-0.5">
-              <span class="text-xs text-base-content/50">You</span>
-              <span class={`font-mono text-2xl font-bold ${myDelta > 0 ? 'text-success' : myDelta < 0 ? 'text-error' : 'text-base-content/50'}`}>
-                {myDelta > 0 ? `+${myDelta}` : myDelta}
-              </span>
-            </div>
-          }
-        />
+    <Stage cover={cover}>
+      <TrackHero
+        key={r.number}
+        track={r.track}
+        cover={cover}
+        size={SLEEVE.reveal}
+        label={`${roundLabel(view, r.number)}, results`}
+        peek={0.55}
+        fromPeek={0.45}
+        owners={ownerLabels}
+        sticker={<ScoreSticker value={myDelta} />}
+      />
 
-        <div>
-          <h3 class="mb-1.5 text-sm font-semibold text-base-content/70">Saved by</h3>
-          {rev.owners.length ? (
-            <ul class="list rounded-box bg-base-200">
-              {rev.owners.map((o) => {
-                const p = view.players.find((x) => x.id === o.id);
-                return (
-                  <li key={o.id} class="list-row items-center gap-3 px-3 py-2">
-                    <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-7" />
-                    <div class="list-col-grow flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-                      <span class="font-semibold">{playerName(view, o.id)}</span>
-                      <SourceList sources={o.sources} />
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <p class="text-sm text-base-content/60">Nobody who is still in the lobby.</p>
-          )}
-        </div>
+      <section>
+        <h3 class="type-wide mb-3 text-xl">Saved by</h3>
+        {rev.owners.length ? (
+          <ul class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
+            {rev.owners.map((o) => {
+              const p = view.players.find((x) => x.id === o.id);
+              return (
+                <li key={o.id} class="flex min-w-0 items-center gap-3">
+                  <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-10" />
+                  <div class="min-w-0 flex-1">
+                    <p class="type-wide truncate">{playerName(view, o.id)}</p>
+                    <SourceLine sources={o.sources} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p class="text-sm text-base-content/70">Nobody who is still in the lobby.</p>
+        )}
+      </section>
 
+      <section>
+        <h3 class="type-wide mb-1 text-xl">Votes</h3>
         <div class="overflow-x-auto">
-          <table class="table table-zebra table-sm">
-            <thead>
-              <tr>
-                <th>Player</th>
+          <table class="table table-sm">
+            <thead class="text-base-content/80">
+              <tr class="border-base-content/10">
+                <th class="pl-0">Player</th>
                 <th>Guessed</th>
-                <th class="text-right">Points</th>
+                <th class="pr-0 text-right">Points</th>
               </tr>
             </thead>
             <tbody>
               {voters.map(({ p, picks, delta }) => (
-                <tr key={p.id}>
-                  <td>
+                <tr key={p.id} class="border-base-content/10">
+                  <td class="pl-0">
                     <div class="flex items-center gap-2 font-medium">
-                      <Avatar name={p.name} src={p.avatar} size="size-6" />
-                      {p.name}
+                      <Avatar name={p.name} src={p.avatar} size="size-7" />
+                      <span class="max-w-44 truncate">{p.name}</span>
                     </div>
                   </td>
                   <td>
                     {picks.length ? (
                       <div class="flex flex-wrap gap-1">
                         {picks.map((id) => (
-                          <span key={id} class={`badge badge-sm ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
+                          <span key={id} class={`badge badge-soft badge-sm ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
                             {owners.has(id) ? <IconCheck class="size-3" /> : <IconX class="size-3" />}
                             {playerName(view, id)}
                           </span>
                         ))}
                       </div>
                     ) : (
-                      <span class="text-base-content/40">no vote</span>
+                      <span class="text-base-content/75">no vote</span>
                     )}
                   </td>
-                  <td class="text-right">
+                  <td class="pr-0 text-right">
                     <Delta value={delta} />
                   </td>
                 </tr>
@@ -556,89 +746,156 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
             </tbody>
           </table>
         </div>
+      </section>
 
-        <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-          <button class="btn btn-primary" disabled={!meWaiting} onClick={() => send({ t: 'continue' })}>
-            {meWaiting ? 'Continue' : 'Waiting for others…'}
+      <ActionBar>
+        {meWaiting ? (
+          <button class="btn btn-primary btn-lg" onClick={() => send({ t: 'continue' })}>
+            Continue
           </button>
-          {r.waitingFor.length > 0 && (
-            <span class="text-sm text-base-content/60">Waiting for: {r.waitingFor.map((id) => playerName(view, id)).join(', ')}</span>
-          )}
-          <div class="hidden flex-1 sm:block" />
-          {isHost && r.waitingFor.length > 0 && (
-            <button class="btn btn-ghost btn-sm" onClick={() => send({ t: 'skip_wait' })}>
-              Skip waiting
-            </button>
-          )}
-        </div>
-      </div>
-    </div>
+        ) : (
+          <span class="badge badge-soft badge-success badge-lg h-12 gap-2 px-5 font-semibold">
+            <IconCheck class="size-4" /> Ready
+          </span>
+        )}
+        {r.waitingFor.length > 0 && (
+          <span class="text-sm text-base-content/70">Waiting for {r.waitingFor.map((id) => playerName(view, id)).join(', ')}</span>
+        )}
+        <div class="hidden flex-1 sm:block" />
+        {isHost && r.waitingFor.length > 0 && (
+          <button class="btn btn-ghost btn-sm" onClick={() => send({ t: 'skip_wait' })}>
+            Skip waiting
+          </button>
+        )}
+      </ActionBar>
+    </Stage>
   );
 }
 
 // ───────────────────────────── finished ─────────────────────────────
 
-const PODIUM = [
-  { place: 2, height: 'h-20', medal: '🥈' },
-  { place: 1, height: 'h-28', medal: '🥇' },
-  { place: 3, height: 'h-14', medal: '🥉' },
-];
+/** A player's record standing in the shelf: score on top, name down the spine, label pattern at the foot. */
+function Spine({ player, place }: { player: PublicPlayer; place: number }) {
+  const label = usePlayerLabel(player.name);
+  return (
+    <li
+      class="record-spine player-label"
+      style={`--pl-h: ${label.hue}`}
+      title={`${player.name}: ${player.score}`}
+      aria-label={`Place ${place}: ${player.name}, ${player.score} points`}
+    >
+      <span class="type-wide text-lg tabular-nums" aria-hidden="true">
+        {player.score}
+      </span>
+      <span class="record-spine-name" aria-hidden="true">
+        {player.name}
+      </span>
+      <span class={`record-spine-foot player-label pat-${label.pattern}`} aria-hidden="true" />
+    </li>
+  );
+}
+
+/** A winner, pulled halfway out of the shelf: gold record with their picture as the label. */
+function PulledRecord({ player }: { player: PublicPlayer }) {
+  return (
+    <li class="flex w-32 shrink-0 flex-col items-center gap-2 text-center" aria-label={`Place 1: ${player.name}, ${player.score} points`}>
+      <div class="gold-record size-28" aria-hidden="true">
+        <Avatar name={player.name} src={player.avatar} size="size-14" />
+      </div>
+      <div class="w-full" aria-hidden="true">
+        <p class="type-wide line-clamp-2 text-lg leading-tight">{player.name}</p>
+        <p class="type-display text-3xl tabular-nums">{player.score}</p>
+      </div>
+    </li>
+  );
+}
+
+/** Small sleeve for a song nobody guessed: cover, title, and whose it was. */
+function UnguessedSleeve({ song, view }: { song: UnguessedSong; view: LobbyView }) {
+  const cover = useCover(song.track);
+  const owners = song.owners.map((id) => view.players.find((p) => p.id === id)).filter((p) => p !== undefined);
+  return (
+    <li class="flex min-w-0 flex-col gap-2">
+      <div class="mini-sleeve">
+        {cover ? (
+          <img src={cover} alt={`Cover of ${song.track.album}`} loading="lazy" />
+        ) : (
+          <div class="grid h-full place-items-center bg-base-300">
+            <IconMusic class="size-8 opacity-40" />
+          </div>
+        )}
+      </div>
+      <div class="min-w-0">
+        <p class="truncate font-semibold" title={song.track.name}>
+          {song.track.name}
+        </p>
+        <p class="truncate text-sm text-base-content/75">{song.track.artists.join(', ')}</p>
+      </div>
+      <div class="flex items-center gap-2" aria-label={`Saved by ${owners.map((p) => p.name).join(', ')}`}>
+        <div class="flex -space-x-2">
+          {owners.map((p) => (
+            <Avatar key={p.id} name={p.name} src={p.avatar} size="size-7" />
+          ))}
+        </div>
+        <span class="truncate text-sm" aria-hidden="true">
+          {owners.map((p) => p.name).join(', ')}
+        </span>
+      </div>
+    </li>
+  );
+}
 
 export function FinishedPanel({ view, isHost, send }: PanelProps) {
   const ranking = [...view.players].sort((a, b) => b.score - a.score);
-  // Competition ranking: equal scores share a place.
-  const places = ranking.map((p) => ranking.findIndex((x) => x.score === p.score) + 1);
-  const podium = PODIUM.map((slot) => ({ ...slot, player: ranking[slot.place - 1] })).filter((s) => s.player);
-  const rest = ranking.slice(3);
+  // Competition ranking: equal scores share a place. Everyone on the top score gets a gold record.
+  const placeOf = (p: PublicPlayer) => ranking.findIndex((x) => x.score === p.score) + 1;
+  const winners = ranking.filter((p) => placeOf(p) === 1);
+  const shelf = ranking.filter((p) => placeOf(p) > 1);
+  const unguessed = view.unguessed ?? [];
 
   return (
-    <div class="flex flex-col gap-4">
-      <div class="card card-border bg-base-100">
-        <div class="card-body items-center gap-6 text-center">
-          <h2 class="text-4xl font-black">Game over</h2>
-          {view.endReason && <p class="text-sm text-base-content/60">{view.endReason}</p>}
+    <section class={SURFACE}>
+      <div class="card-body gap-8 p-5 sm:p-7">
+        <div class="text-center">
+          <h2 class="type-display text-5xl">Game over</h2>
+          {view.endReason && <p class="mt-2 text-base-content/75">{view.endReason}</p>}
+        </div>
 
-          <div class="flex w-full max-w-lg items-end justify-center gap-3">
-            {podium.map(({ place, height, medal, player }) => (
-              <div key={player!.id} class="flex flex-1 flex-col items-center gap-2">
-                <Avatar name={player!.name} src={player!.avatar} size={place === 1 ? 'size-16' : 'size-12'} />
-                <div class="w-full truncate font-semibold">{player!.name}</div>
-                <div class="font-mono text-lg font-bold">{player!.score}</div>
-                <div class={`flex w-full ${height} items-start justify-center rounded-t-box bg-base-200 pt-2 text-3xl`}>{medal}</div>
-              </div>
-            ))}
-          </div>
+        <ol class="record-shelf" aria-label="Final ranking">
+          {winners.map((p) => (
+            <PulledRecord key={p.id} player={p} />
+          ))}
+          {shelf.map((p) => (
+            <Spine key={p.id} player={p} place={placeOf(p)} />
+          ))}
+        </ol>
 
-          {rest.length > 0 && (
-            <ul class="list w-full max-w-lg rounded-box bg-base-200 text-left">
-              {rest.map((p, i) => (
-                <li key={p.id} class="list-row items-center">
-                  <span class="w-6 text-center font-mono text-base-content/60">{places[i + 3]}.</span>
-                  <Avatar name={p.name} src={p.avatar} size="size-8" />
-                  <span class="list-col-grow truncate font-medium">{p.name}</span>
-                  <span class="font-mono font-bold">{p.score}</span>
-                </li>
+        {unguessed.length > 0 && (
+          <section>
+            <h3 class="type-wide mb-4 text-center text-xl">Nobody guessed</h3>
+            <ul class="grid grid-cols-[repeat(auto-fit,minmax(7rem,9rem))] justify-center gap-x-5 gap-y-6">
+              {unguessed.map((song) => (
+                <UnguessedSleeve key={song.track.id} song={song} view={view} />
               ))}
             </ul>
-          )}
+          </section>
+        )}
 
-          {isHost ? (
-            <div class="card-actions justify-center">
-              <button class="btn btn-primary" onClick={() => send({ t: 'start' })}>
-                Play again
-              </button>
-              <button class="btn" onClick={() => send({ t: 'to_lobby' })}>
-                Back to lobby
-              </button>
-            </div>
-          ) : (
-            <span class="flex items-center gap-2 text-sm text-base-content/60">
-              <span class="loading loading-dots loading-sm" /> Waiting for the host
-            </span>
-          )}
-        </div>
+        {isHost ? (
+          <div class="flex flex-wrap justify-center gap-2">
+            <button class="btn btn-primary btn-lg" onClick={() => send({ t: 'start' })}>
+              Play again
+            </button>
+            <button class="btn btn-lg" onClick={() => send({ t: 'to_lobby' })}>
+              Back to lobby
+            </button>
+          </div>
+        ) : (
+          <span class="flex items-center justify-center gap-2 text-sm text-base-content/75">
+            <span class="loading loading-dots loading-sm" /> Waiting for the host
+          </span>
+        )}
       </div>
-      <SettingsCard view={view} isHost={isHost} send={send} />
-    </div>
+    </section>
   );
 }

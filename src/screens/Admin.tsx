@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { BUILT_IN_APPS } from '../../shared/config';
-import { CopyButton, IconExternal, IconRefresh, useToast } from '../components/ui';
+import { CopyButton, IconExternal, IconRefresh, useConfirm, useToast } from '../components/ui';
 import { REDIRECT_URI } from '../env';
 import { admin, type AdminList } from '../net/api';
 
@@ -12,6 +12,10 @@ export function AdminScreen() {
   const [data, setData] = useState<AdminList | null>(null);
   const [busy, setBusy] = useState(false);
   const [newName, setNewName] = useState('');
+  const [confirmDialog, confirm] = useConfirm();
+  const remove = async (id: string, title: string, text?: string) => {
+    if (await confirm({ title, text, confirmLabel: 'Remove', danger: true })) void act('remove', { id });
+  };
   const [newApp, setNewApp] = useState(0);
 
   const refresh = async (pw = password) => {
@@ -44,15 +48,19 @@ export function AdminScreen() {
   if (!data) {
     return (
       <form
-        class="card card-border mx-auto mt-10 max-w-sm bg-base-100"
+        class="card mx-auto mt-10 max-w-sm bg-base-100"
         onSubmit={(e) => {
           e.preventDefault();
           void refresh();
         }}
       >
         <div class="card-body gap-3">
-          <h2 class="card-title">Admin</h2>
+          <h2 class="type-wide text-xl">Admin</h2>
+          <label class="sr-only" for="admin-password">
+            Admin password
+          </label>
           <input
+            id="admin-password"
             type="password"
             class="input w-full"
             placeholder="Admin password"
@@ -77,8 +85,8 @@ export function AdminScreen() {
   return (
     <div class="flex flex-col gap-4">
       <div class="flex items-center gap-2">
-        <h1 class="text-2xl font-bold">Admin</h1>
-        <button class="btn btn-ghost btn-sm" onClick={() => void refresh()} disabled={busy}>
+        <h1 class="type-display text-3xl">Admin</h1>
+        <button class="btn btn-ghost btn-sm" aria-label="Refresh" onClick={() => void refresh()} disabled={busy}>
           <IconRefresh class="size-4" />
         </button>
         <div class="flex-1" />
@@ -96,11 +104,11 @@ export function AdminScreen() {
 
       <div class="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         {data.apps.map((a, i) => (
-          <div key={a.clientId} class="card card-border bg-base-100">
+          <div key={a.clientId} class="card bg-base-100">
             <div class="card-body gap-1 p-4">
-              <div class="font-semibold">{a.label}</div>
+              <div class="type-wide">{a.label}</div>
               <progress class="progress progress-primary" value={a.used} max={a.capacity} />
-              <div class="text-xs text-base-content/60">
+              <div class="text-xs text-base-content/70">
                 {a.used} / {a.capacity} users
               </div>
               <a class="link link-primary text-xs" href={dashboard(i)} target="_blank" rel="noreferrer">
@@ -111,11 +119,11 @@ export function AdminScreen() {
         ))}
       </div>
 
-      <div class="card card-border bg-base-100">
+      <div class="card bg-base-100">
         <div class="card-body">
-          <h2 class="card-title">Pending requests ({pending.length})</h2>
+          <h2 class="type-wide text-lg">Pending requests ({pending.length})</h2>
           {pending.length === 0 ? (
-            <p class="text-sm text-base-content/60">Nothing to do.</p>
+            <p class="text-sm text-base-content/70">Nothing to do.</p>
           ) : (
             <div class="overflow-x-auto">
               <table class="table">
@@ -154,7 +162,7 @@ export function AdminScreen() {
                         <button class="btn btn-success btn-xs" onClick={() => void act('done', { id: e.id })}>
                           Added → Done
                         </button>
-                        <button class="btn btn-ghost btn-xs" onClick={() => confirm(`Reject ${e.name}?`) && void act('remove', { id: e.id })}>
+                        <button class="btn btn-ghost btn-xs" onClick={() => void remove(e.id, `Reject ${e.name}?`)}>
                           Reject
                         </button>
                       </td>
@@ -164,16 +172,16 @@ export function AdminScreen() {
               </table>
             </div>
           )}
-          <p class="text-xs text-base-content/50">
+          <p class="text-xs text-base-content/70">
             In the Spotify dashboard: <b>User Management</b> → enter name + e-mail → <b>Add user</b>. Then click "Done" here
             (the e-mail is deleted from the server).
           </p>
         </div>
       </div>
 
-      <div class="card card-border bg-base-100">
+      <div class="card bg-base-100">
         <div class="card-body">
-          <h2 class="card-title">Registered users ({active.length})</h2>
+          <h2 class="type-wide text-lg">Registered users ({active.length})</h2>
           <ul class="flex flex-col gap-1">
             {active.map((e) => (
               <li key={e.id} class="flex items-center gap-2">
@@ -181,7 +189,7 @@ export function AdminScreen() {
                 <span class="badge badge-ghost">{label(e.appIndex)}</span>
                 <button
                   class="btn btn-ghost btn-xs"
-                  onClick={() => confirm(`Remove ${e.name}? (Also remove them in the Spotify dashboard to free the slot there.)`) && void act('remove', { id: e.id })}
+                  onClick={() => void remove(e.id, `Remove ${e.name}?`, 'Also remove them in the Spotify dashboard to free the slot there.')}
                 >
                   Remove
                 </button>
@@ -208,13 +216,14 @@ export function AdminScreen() {
             </select>
             <button class="btn btn-sm">Add</button>
           </form>
-          <p class="text-xs text-base-content/50">Use this to count people you added in the dashboard by hand (incl. yourself if needed).</p>
+          <p class="text-xs text-base-content/70">Use this to count people you added in the dashboard by hand (incl. yourself if needed).</p>
         </div>
       </div>
 
-      <div class="text-xs text-base-content/50">
+      <div class="text-xs text-base-content/70">
         Redirect URI every app needs: <code>{REDIRECT_URI}</code> (plus the local/production counterpart).
       </div>
+      {confirmDialog}
     </div>
   );
 }

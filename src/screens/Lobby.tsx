@@ -5,12 +5,14 @@ import { navigate, openLobby } from '../app';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, usePlayback } from '../components/Playback';
 import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
-import { CopyButton, useToast } from '../components/ui';
+import { useLobbyBar } from '../components/LobbyBar';
+import { useToast } from '../components/ui';
 import { APP_URL } from '../env';
 import { LobbyClient, randomLobbyCode, type ConnStatus } from '../net/lobbyClient';
-import { setRateLimitListener } from '../spotify/api';
+import { setRateLimitListener, SpotifyError } from '../spotify/api';
 import { appLabel, getAppChoice } from '../spotify/apps';
-import { fetchLibrary, type Library, type LogFn, type Profile } from '../spotify/library';
+import { fetchLibrary, NotRegisteredError, type Library, type LogFn, type Profile } from '../spotify/library';
+import { clearCachedLibrary, loadCachedLibrary, saveCachedLibrary } from '../spotify/libraryCache';
 import { playerIdentity } from '../storage';
 
 let cachedLibrary: { userId: string; lib: Library } | null = null;
@@ -20,6 +22,19 @@ interface Props {
   code: string;
   create: boolean;
   profile: Profile;
+}
+
+/** What went wrong with the library, in words a player can act on. Details go to the log. */
+function libraryErrorText(err: unknown): string {
+  if (err instanceof NotRegisteredError) return err.message;
+  if (err instanceof SpotifyError) {
+    if (err.status === 0) return "Couldn't reach Spotify. Check your connection.";
+    if (err.status === 401) return 'Your Spotify login expired. Reconnect Spotify.';
+    if (err.status === 403) return "Spotify didn't allow access to your library.";
+    if (err.status === 429) return 'Spotify is busy right now. Try again in a minute.';
+    if (err.status >= 500) return 'Spotify is having problems. Try again in a minute.';
+  }
+  return "Couldn't load your songs from Spotify.";
 }
 
 export function LobbyScreen({ code, create, profile }: Props) {
@@ -83,10 +98,23 @@ export function LobbyScreen({ code, create, profile }: Props) {
   }, [code]);
 
   const send = useCallback<LobbyClient['send']>((msg) => clientRef.current?.send(msg) ?? false, []);
+
+  // Tell everyone whether we hear the songs (again after every reconnect).
+  useEffect(() => {
+    if (conn === 'open') send({ t: 'audio', status: playback.status });
+  }, [conn, playback.status]);
   const me = view?.players.find((p) => p.id === view.you);
 
+  // Someone else was host and left: say so, since the controls appear without warning.
+  const prevHost = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!view) return;
+    if (prevHost.current && prevHost.current !== view.hostId && view.hostId === view.you) toast("You're the host now.", 'info');
+    prevHost.current = view.hostId;
+  }, [view?.hostId]);
+
   // ── library upload ──
-  const syncLibrary = useCallback(async () => {
+  const syncLibrary = useCallback(async (fresh = false) => {
     const client = clientRef.current;
     if (!client || uploading.current) return;
     uploading.current = true;
@@ -100,8 +128,16 @@ export function LobbyScreen({ code, create, profile }: Props) {
     let lastTotal = 0;
     try {
       let lib = cachedLibrary?.userId === profile.id ? cachedLibrary.lib : null;
+      if (!lib && !fresh) {
+        const stored = await loadCachedLibrary(profile.id);
+        if (stored) {
+          lib = stored.lib;
+          cachedLibrary = { userId: profile.id, lib };
+          clientLog('info', 'library from browser cache', { tracks: lib.tracks.length, ageMin: Math.round(stored.ageMs / 60_000) });
+        }
+      }
       if (!lib) {
-        client.send({ t: 'lib_progress', loaded: 0, total: 0, stage: 'Starting' });
+        client.send({ t: 'lib_progress', loaded: 0, total: 0, stage: 'Starting', fresh });
         setRateLimitListener((seconds) => {
           if (!alive()) return;
           clientLog('warn', 'spotify rate limit', { waitS: seconds, loaded: lastLoaded, total: lastTotal });
@@ -122,6 +158,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
           clientLog,
         );
         cachedLibrary = { userId: profile.id, lib };
+        void saveCachedLibrary(profile.id, lib);
         if (lib.skipped > 0) toast(`About ${lib.skipped} of your songs could not be loaded from Spotify (skipped).`, 'warning');
       }
       const epoch = client.epoch;
@@ -137,11 +174,11 @@ export function LobbyScreen({ code, create, profile }: Props) {
       client.send({ t: 'lib_end' });
     } catch (err) {
       failed = true;
-      const message = (err as Error).message || 'Could not load your Spotify library';
-      clientLog('error', 'library load failed', { error: message, loaded: lastLoaded, total: lastTotal });
+      const detail = (err as Error).message || String(err);
+      const message = libraryErrorText(err);
+      clientLog('error', 'library load failed', { error: detail, status: (err as SpotifyError).status, loaded: lastLoaded, total: lastTotal });
       setLibError(message);
       client.send({ t: 'lib_error', message });
-      toast(`Library: ${message}`, 'error');
     } finally {
       setRateLimitListener(null);
       uploading.current = false;
@@ -157,6 +194,15 @@ export function LobbyScreen({ code, create, profile }: Props) {
     cachedLibrary = null;
     setLibError(null);
     void syncLibrary();
+  };
+
+  const reloadLibrary = () => {
+    if (uploading.current) return;
+    clientLog('info', 'library reload clicked');
+    cachedLibrary = null;
+    void clearCachedLibrary(profile.id);
+    setLibError(null);
+    void syncLibrary(true);
   };
 
   // ── render ──
@@ -182,40 +228,66 @@ export function LobbyScreen({ code, create, profile }: Props) {
     }
   }, [view, me, isHost, clockOffset]);
 
+  const phaseLabel = !view
+    ? undefined
+    : view.phase === 'lobby'
+      ? 'Waiting room'
+      : view.phase === 'finished'
+        ? 'Game over'
+        : `Round ${view.round?.number ?? view.roundsPlayed}${view.settings.mode === 'rounds' ? ` / ${view.settings.rounds}` : ''}`;
+  useLobbyBar({ code, inviteUrl, phaseLabel, conn, inGame: view?.phase === 'voting' || view?.phase === 'reveal', players: view?.players.map((p) => p.name) ?? [], onLeave: leave, onRetry: () => clientRef.current?.retryNow() });
+
   if (!view) {
     return (
       <div class="flex flex-col gap-4" aria-busy="true">
-        <div class="skeleton h-20 w-full" />
         <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           <div class="skeleton h-96" />
           <div class="skeleton h-64" />
         </div>
-        <p class="flex items-center justify-center gap-2 text-sm text-base-content/60">
+        <p class="flex items-center justify-center gap-2 text-sm text-base-content/70">
           <span class="loading loading-dots loading-sm" />
-          {conn === 'reconnecting' ? 'Reconnecting…' : 'Joining lobby…'}
+          {conn === 'offline' ? 'Offline. Trying again…' : conn === 'reconnecting' ? 'Reconnecting…' : 'Joining lobby…'}
         </p>
       </div>
     );
   }
 
-  const phaseLabel =
-    view.phase === 'lobby'
-      ? 'Waiting room'
-      : view.phase === 'finished'
-        ? 'Game over'
-        : `Round ${view.round?.number ?? view.roundsPlayed}${view.settings.mode === 'rounds' ? ` / ${view.settings.rounds}` : ''}`;
+  // Said once per phase change, for screen readers; the screen itself shows it anyway.
+  const announcement =
+    view.phase === 'voting'
+      ? `Round ${view.round?.number}. Who has this song saved?`
+      : view.phase === 'reveal'
+        ? `Round ${view.round?.number} results`
+        : view.phase === 'finished'
+          ? 'Game over'
+          : '';
 
   return (
-    <div class="flex flex-col gap-4">
-      <LobbyHeader code={code} inviteUrl={inviteUrl} phaseLabel={phaseLabel} connected={conn === 'open'} onLeave={leave} />
-
-      <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <section class="min-w-0">{panel}</section>
-        <aside class="flex flex-col gap-4">
+    <div class="flex flex-col gap-6">
+      <h1 class="sr-only">Lobby {code}</h1>
+      <p class="sr-only" aria-live="polite">
+        {announcement}
+      </p>
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section class="flex min-w-0 flex-col gap-4">
+          {(me?.library === 'error' || libError) && (
+            <div role="alert" class="alert alert-error alert-soft">
+              <span>
+                <span class="font-medium">Your library couldn't be loaded.</span> {libError}
+              </span>
+              <button class="btn btn-sm" onClick={retryLibrary}>
+                Retry
+              </button>
+            </div>
+          )}
+          {panel}
+        </section>
+        <aside class="flex min-w-0 flex-col gap-4">
           <PlayerList
             view={view}
             isHost={isHost}
             send={send}
+            onReloadLibrary={reloadLibrary}
             onShowTop={(p) => {
               setTopView({ id: p.id });
               send({ t: 'peek_top', id: p.id });
@@ -225,14 +297,6 @@ export function LobbyScreen({ code, create, profile }: Props) {
             playback={playback}
             currentTrackId={view.phase === 'voting' || view.phase === 'reveal' ? view.round?.track.id : undefined}
           />
-          {(me?.library === 'error' || libError) && (
-            <div role="alert" class="alert alert-error alert-soft flex-col items-start text-sm">
-              <span>Your library could not be loaded{libError ? `: ${libError}` : '.'}</span>
-              <button class="btn btn-sm" onClick={retryLibrary}>
-                Retry
-              </button>
-            </div>
-          )}
         </aside>
       </div>
       {topView && view.phase === 'lobby' && view.players.some((p) => p.id === topView.id) && (
@@ -243,54 +307,6 @@ export function LobbyScreen({ code, create, profile }: Props) {
           onClose={() => setTopView(null)}
         />
       )}
-    </div>
-  );
-}
-
-export function LobbyHeader({
-  code,
-  inviteUrl,
-  phaseLabel,
-  connected,
-  onLeave,
-}: {
-  code: string;
-  inviteUrl: string;
-  phaseLabel: string;
-  connected: boolean;
-  onLeave: () => void;
-}) {
-  return (
-    <div class="card card-border bg-base-100">
-      <div class="card-body flex-col gap-3 py-4 sm:flex-row sm:flex-wrap sm:items-center">
-        <div class="flex items-center gap-3">
-          <span class="text-xs font-semibold tracking-wider text-base-content/60 uppercase">Lobby</span>
-          <div class="flex gap-1" aria-label={`Lobby code ${code}`}>
-            {code.split('').map((c, i) => (
-              <kbd key={i} class="kbd kbd-lg font-mono">
-                {c}
-              </kbd>
-            ))}
-          </div>
-          <CopyButton text={inviteUrl} label="Copy invite link" class="btn btn-sm btn-soft" />
-        </div>
-        <div class="hidden flex-1 sm:block" />
-        <div class="flex items-center gap-2">
-          <span class="badge badge-soft">{phaseLabel}</span>
-          {connected ? (
-            <span class="tooltip tooltip-bottom" data-tip="Connected">
-              <span class="status status-success" />
-            </span>
-          ) : (
-            <span class="badge badge-warning badge-soft">
-              <span class="loading loading-spinner loading-xs" /> Reconnecting
-            </span>
-          )}
-          <button class="btn btn-sm btn-ghost" onClick={onLeave}>
-            Leave
-          </button>
-        </div>
-      </div>
     </div>
   );
 }

@@ -1,28 +1,36 @@
 /**
  * Dev-only design preview with mock data (open /?preview=voting etc. on the Vite dev server).
- * Not included in production builds.
+ * `&n=3` changes the number of players (default 8). Not included in production builds.
  */
 import type { LobbyView, PublicPlayer } from '../../shared/protocol';
 import { DEFAULT_SETTINGS } from '../../shared/protocol';
 import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, type Playback } from '../components/Playback';
-import { LobbyHeader } from '../screens/Lobby';
+import { useLobbyBar } from '../components/LobbyBar';
 
 const img = (seed: string) => `https://picsum.photos/seed/${seed}/300/300`;
 
-const players: PublicPlayer[] = [
+const ALL_PLAYERS: PublicPlayer[] = [
   { id: 'me', name: 'Karim', avatar: img('karim'), connected: true, score: 14, library: 'ready', loaded: 1347, total: 1347 },
-  { id: 'p2', name: 'flame3500', avatar: img('flame'), connected: true, score: 9, library: 'loading', loaded: 3200, total: 7830, stage: 'Liked Songs' },
+  { id: 'p2', name: 'flame3500', audio: 'off', connected: true, score: 9, library: 'loading', loaded: 3200, total: 7830, stage: 'Liked Songs' },
   { id: 'p3', name: 'Anna', connected: true, score: 21, library: 'ready', loaded: 612, total: 612, skipped: 50 },
   { id: 'p4', name: 'Ben', avatar: img('ben'), connected: false, score: 3, library: 'ready', loaded: 2200, total: 2200 },
-  { id: 'p5', name: 'Clara', avatar: img('clara'), connected: true, score: -2, library: 'loading', loaded: 900, total: 4000, stage: 'Spotify rate limit – waiting 20 s' },
+  { id: 'p5', name: 'Clara', audio: 'none', avatar: img('clara'), connected: true, score: -2, library: 'loading', loaded: 900, total: 4000, stage: 'Spotify rate limit – waiting 20 s' },
+  { id: 'p6', name: 'Maximilian Schneider-Weber', connected: true, score: 17, library: 'ready', loaded: 5120, total: 5120 },
+  { id: 'p7', name: 'xX_NightOwl_Xx', connected: true, score: 11, library: 'uploading', loaded: 1600, total: 2400 },
+  { id: 'p8', name: 'Lea', audio: 'failed', avatar: img('lea'), connected: true, score: 6, library: 'ready', loaded: 830, total: 830 },
 ];
 
 const track = { id: 't1', name: 'Blinding Lights', artists: ['The Weeknd'], album: 'After Hours', image: img('afterhours') };
 
-function base(phase: LobbyView['phase']): LobbyView {
-  return {
+function buildViews(n: number): Record<string, LobbyView> {
+  const players = ALL_PLAYERS.slice(0, Math.max(2, Math.min(ALL_PLAYERS.length, n)));
+  const has = (id: string) => players.some((p) => p.id === id);
+  const ids = (list: string[]) => list.filter(has);
+  const pick = <T,>(o: Record<string, T>) => Object.fromEntries(Object.entries(o).filter(([k]) => has(k)));
+
+  const base = (phase: LobbyView['phase']): LobbyView => ({
     code: 'A35HL',
     phase,
     settings: { ...DEFAULT_SETTINGS },
@@ -32,59 +40,84 @@ function base(phase: LobbyView['phase']): LobbyView {
     roundsPlayed: 4,
     poolSize: 9312,
     serverNow: Date.now(),
-  };
-}
+  });
 
-const views: Record<string, LobbyView> = {
-  lobby: base('lobby'),
-  voting: {
-    ...base('voting'),
-    round: {
-      number: 5,
-      track,
-      endsAt: Date.now() + 17_000,
-      locked: ['p3', 'p4'],
-      voting: ['p3', 'p4', 'p2'],
-      myVote: ['me', 'p3'],
-      myLocked: false,
-      waitingFor: [],
-    },
-  },
-  reveal: {
-    ...base('reveal'),
-    round: {
-      number: 5,
-      track,
-      endsAt: Date.now(),
-      locked: [],
-      voting: [],
-      myVote: [],
-      myLocked: true,
-      waitingFor: ['p2', 'p5'],
-      reveal: {
-        owners: [
-          { id: 'me', sources: ['Liked Songs', 'Playlist · Car', 'Playlist · Gym 2024', 'Album · After Hours'] },
-          {
-            id: 'p3',
-            sources: [
-              'Album · After Hours',
-              'Album · The Highlights',
-              'Playlist · Chill',
-              'Playlist · Party',
-              'Playlist · 80s vibes',
-              'Playlist · Summer',
-              'Playlist · Sunday morning',
-              'Playlist · Roadtrip',
-            ],
-          },
-        ],
-        votes: { me: ['me', 'p3', 'p4'], p3: ['p3'], p2: ['p5'] },
-        deltas: { me: 5, p3: 3, p2: -1 },
+  const songs = pick({ me: 1347, p3: 612, p4: 2200, p6: 5120, p8: 830 });
+  const ready = Object.keys(songs);
+  const pairs = ready.flatMap((a, i) =>
+    ready.slice(i + 1).map((b, j) => ({ a: a < b ? a : b, b: a < b ? b : a, shared: Math.round(Math.min(songs[a], songs[b]) * (((i * 7 + j * 13) % 9) / 10 + 0.04)) })),
+  );
+
+  return {
+    lobby: { ...base('lobby'), taste: { songs, pairs } },
+    voting: {
+      ...base('voting'),
+      round: {
+        number: 5,
+        track,
+        endsAt: Date.now() + 17_000,
+        locked: ids(['p3', 'p4', 'p6', 'p8']),
+        voting: ids(['p3', 'p4', 'p2', 'p6', 'p8']),
+        myVote: ids(['me', 'p3']),
+        myLocked: false,
+        waitingFor: [],
       },
     },
-  },
-  finished: { ...base('finished'), endReason: undefined },
-};
+    reveal: {
+      ...base('reveal'),
+      round: {
+        number: 5,
+        track,
+        endsAt: Date.now(),
+        locked: [],
+        voting: [],
+        myVote: [],
+        myLocked: true,
+        waitingFor: ids(['p2', 'p5', 'p7']),
+        reveal: {
+          owners: [
+            { id: 'me', sources: ['Liked Songs', 'Playlist · Car', 'Playlist · Gym 2024', 'Album · After Hours'] },
+            {
+              id: 'p3',
+              sources: [
+                'Album · After Hours',
+                'Album · The Highlights',
+                'Playlist · Chill',
+                'Playlist · Party',
+                'Playlist · 80s vibes',
+                'Playlist · Summer',
+                'Playlist · Sunday morning',
+                'Playlist · Roadtrip',
+              ],
+            },
+            { id: 'p6', sources: ['Top Songs · 4 weeks', 'Top Songs · 6 months', 'Liked Songs'] },
+            { id: 'p8', sources: ['Playlist · Abiball 2019'] },
+          ].filter((o) => has(o.id)),
+          votes: pick({
+            me: ids(['me', 'p3', 'p4']),
+            p3: ids(['p3', 'p6']),
+            p2: ids(['p5']),
+            p4: ids(['me', 'p2', 'p5', 'p7']),
+            p6: ids(['p6', 'p8', 'me', 'p3']),
+            p8: ids(['p7']),
+          }),
+          deltas: pick({ me: 5, p3: 6, p2: -1, p4: 1, p6: 12, p8: -1 }),
+        },
+      },
+    },
+    finished: {
+      ...base('finished'),
+      // `&tie` puts the top two on equal points
+      players: new URLSearchParams(location.search).has('tie') ? players.map((p) => (p.id === 'p6' ? { ...p, score: 21 } : p)) : players,
+      unguessed: [
+        { track: { id: 'u1', name: 'Dancing Queen', artists: ['ABBA'], album: 'Arrival', image: img('arrival') }, owners: ids(['p4']) },
+        { track: { id: 'u2', name: 'Bohemian Rhapsody – Remastered 2011', artists: ['Queen'], album: 'A Night at the Opera', image: img('opera') }, owners: ids(['p6', 'p8']) },
+        { track: { id: 'u3', name: 'Mr. Brightside', artists: ['The Killers'], album: 'Hot Fuss', image: img('hotfuss') }, owners: ids(['me']) },
+        { track: { id: 'u4', name: 'Never Gonna Give You Up', artists: ['Rick Astley'], album: 'Whenever You Need Somebody' }, owners: ids(['p3']) },
+      ].filter((u) => u.owners.length),
+    },
+  };
+}
 
 const fakePlayback: Playback = {
   devices: [
@@ -93,29 +126,33 @@ const fakePlayback: Playback = {
   ],
   deviceId: 'd1',
   loading: false,
+  status: 'ok',
   setDeviceId: () => {},
   refresh: async () => {},
   play: async () => {},
 };
 
 export function Preview({ name }: { name: string }) {
+  const n = Number(new URLSearchParams(location.search).get('n') ?? 8);
+  const views = buildViews(n);
   const view = views[name] ?? views.lobby;
-  const props = { view, isHost: true, send: () => true };
+  // `&guest` shows the screen as a player who is not the host
+  const props = { view, isHost: !new URLSearchParams(location.search).has('guest'), send: () => true };
+  useLobbyBar({ code: view.code, inviteUrl: '#', phaseLabel: view.phase === 'lobby' ? 'Waiting room' : view.phase === 'finished' ? 'Game over' : 'Round 5 / 20', conn: new URLSearchParams(location.search).has('offline') ? 'offline' : 'open', inGame: view.phase === 'voting' || view.phase === 'reveal', players: view.players.map((p) => p.name), onLeave: () => {}, onRetry: () => {} });
   return (
-    <div class="flex flex-col gap-4">
-    <LobbyHeader code={view.code} inviteUrl="#" phaseLabel={view.phase === 'lobby' ? 'Waiting room' : 'Round 5 / 20'} connected onLeave={() => {}} />
-    <div class="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
-      <section class="min-w-0">
-        {view.phase === 'lobby' && <LobbyPanel {...props} />}
-        {view.phase === 'voting' && <VotingPanel {...props} clockOffset={0} />}
-        {view.phase === 'reveal' && <RevealPanel {...props} />}
-        {view.phase === 'finished' && <FinishedPanel {...props} />}
-      </section>
-      <aside class="flex flex-col gap-4">
-        <PlayerList {...props} />
-        <PlaybackCard playback={fakePlayback} currentTrackId={view.round?.track.id} />
-      </aside>
-    </div>
+    <div class="flex flex-col gap-6">
+      <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <section class="min-w-0">
+          {view.phase === 'lobby' && <LobbyPanel {...props} />}
+          {view.phase === 'voting' && <VotingPanel {...props} clockOffset={0} />}
+          {view.phase === 'reveal' && <RevealPanel {...props} />}
+          {view.phase === 'finished' && <FinishedPanel {...props} />}
+        </section>
+        <aside class="flex min-w-0 flex-col gap-4">
+          <PlayerList {...props} />
+          <PlaybackCard playback={fakePlayback} currentTrackId={view.round?.track.id} />
+        </aside>
+      </div>
     </div>
   );
 }
