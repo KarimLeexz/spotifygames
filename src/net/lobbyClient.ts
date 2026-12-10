@@ -2,7 +2,8 @@ import type { ClientMsg, ErrorCode, LobbyView, ServerMsg, TopTrack } from '../..
 import { WS_URL } from '../env';
 import type { PlayerIdentity } from '../storage';
 
-export type ConnStatus = 'connecting' | 'open' | 'reconnecting' | 'closed';
+/** 'offline': still retrying, but long enough (or the browser is offline) that the player should know. */
+export type ConnStatus = 'connecting' | 'open' | 'reconnecting' | 'offline' | 'closed';
 
 const FATAL: ErrorCode[] = ['not_found', 'code_taken', 'kicked', 'bad_secret', 'full'];
 
@@ -35,16 +36,22 @@ export class LobbyClient {
     window.addEventListener('online', this.onOnline);
   }
 
-  private onOnline = () => {
-    if (!this.stopped && this.ws?.readyState !== WebSocket.OPEN) {
-      clearTimeout(this.retryTimer);
-      this.connect();
-    }
-  };
+  private onOnline = () => this.retryNow();
+
+  /** Skip the backoff wait and try to reconnect right away. */
+  retryNow() {
+    if (this.stopped || this.ws?.readyState === WebSocket.OPEN || this.ws?.readyState === WebSocket.CONNECTING) return;
+    clearTimeout(this.retryTimer);
+    this.connect();
+  }
+
+  private lostStatus(): ConnStatus {
+    return this.retry >= 3 || !navigator.onLine ? 'offline' : 'reconnecting';
+  }
 
   private connect() {
     if (this.stopped) return;
-    this.handlers.onStatus(this.retry === 0 ? 'connecting' : 'reconnecting');
+    this.handlers.onStatus(this.retry === 0 ? 'connecting' : this.lostStatus());
     const ws = new WebSocket(`${WS_URL}/ws/${encodeURIComponent(this.code)}`);
     this.ws = ws;
     this.epoch++;
@@ -87,8 +94,9 @@ export class LobbyClient {
     ws.onclose = () => {
       clearInterval(this.pingTimer);
       if (this.ws !== ws || this.stopped) return;
-      this.handlers.onStatus('reconnecting');
-      const delay = Math.min(10_000, 500 * 2 ** this.retry++) + Math.random() * 300;
+      this.retry++;
+      this.handlers.onStatus(this.lostStatus());
+      const delay = Math.min(10_000, 500 * 2 ** (this.retry - 1)) + Math.random() * 300;
       this.retryTimer = setTimeout(() => this.connect(), delay);
     };
     ws.onerror = () => {

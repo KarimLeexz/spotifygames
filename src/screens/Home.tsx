@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { BUILT_IN_APPS } from '../../shared/config';
 import type { AccessStatus } from '../../shared/protocol';
 import { navigate, openLobby, type Session } from '../app';
-import { Avatar, CopyButton, IconExternal, SpotifyLogo, useToast } from '../components/ui';
+import { Avatar, CopyButton, IconExternal, SleeveStack, SpotifyLogo, useToast } from '../components/ui';
 import { REDIRECT_URI } from '../env';
 import { accessStatus, requestAccess } from '../net/api';
 import { randomLobbyCode } from '../net/lobbyClient';
@@ -99,116 +99,125 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
     method === 'request' ? (pending ? 'Waiting for access…' : 'Request access first') : method === 'own' && !ownValid ? 'Paste your Client ID first' : 'Connect with Spotify';
 
   return (
-    <div class="mx-auto flex max-w-lg flex-col gap-6 py-4">
-      <div class="hero">
-        <div class="hero-content flex-col px-0 text-center">
-          <h1 class="title-gradient pb-1 text-5xl font-black tracking-tight sm:text-6xl">Whose Song?</h1>
-          <p class="max-w-md text-base-content/70">
-            Songs from everyone's Spotify library. Guess whose they are.
-          </p>
-          <ul class="steps mt-2 w-full text-sm">
-            <li class={`step ${ready ? 'step-neutral' : 'step-primary'}`}>Connect Spotify</li>
-            <li class={`step ${ready ? 'step-primary' : ''}`}>{joinCode ? 'Join lobby' : 'Create or join'}</li>
-            <li class="step">Guess!</li>
-          </ul>
-        </div>
-      </div>
+    <div class="grid grid-cols-1 items-center gap-10 lg:min-h-[calc(100vh-12rem)] lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-16">
+      <HomeHero />
 
-      {joinCode && !ready && (
-        <div role="alert" class="alert alert-info alert-soft">
-          <span>
-            Invited to lobby <b class="font-mono tracking-widest">{joinCode}</b>
-          </span>
-        </div>
-      )}
+      <div class="flex flex-col gap-4">
+        {joinCode && !ready && (
+          <div class="flex items-center justify-between gap-3 rounded-box border border-primary/40 bg-primary/10 px-4 py-3">
+            <span class="text-sm">Invited to lobby</span>
+            <span class="type-wide text-xl tracking-[0.2em]">{joinCode}</span>
+          </div>
+        )}
 
-      <div class="card card-border bg-base-100">
-        <div class="card-body gap-4">
-          {ready ? (
-            <div class="flex items-center gap-3">
-              <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
-              <div class="min-w-0 flex-1">
-                <div class="text-sm text-base-content/60">Connected as</div>
-                <div class="truncate text-lg font-semibold">{session.profile.name}</div>
+        <section class="card bg-base-100 shadow-surface">
+          <div class="card-body gap-4 p-5 sm:p-6">
+            {ready ? (
+              <div class="flex items-center gap-3">
+                <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
+                <div class="min-w-0 flex-1">
+                  <div class="text-sm text-base-content/70">Connected as</div>
+                  <div class="type-wide truncate text-lg">{session.profile.name}</div>
+                </div>
+                <span class="badge badge-success badge-soft badge-sm">
+                  <SpotifyLogo class="size-3.5" /> {appLabel(choice)}
+                </span>
               </div>
-              <span class="badge badge-success badge-soft">
-                <SpotifyLogo class="size-3.5" /> {appLabel(choice)}
-              </span>
-            </div>
-          ) : (
-            <>
-              {session.status === 'notRegistered' && (
-                <div role="alert" class="alert alert-warning alert-soft flex-col items-start">
-                  <span>
-                    Not registered for <b>{appLabel(choice)}</b> yet.
-                  </span>
-                  {choice.kind === 'builtin' && nextBuiltIn(choice.clientId) && (
-                    <button class="btn btn-sm" onClick={tryNextApp}>
-                      Try {appLabel({ kind: 'builtin', clientId: nextBuiltIn(choice.clientId)! })}
+            ) : (
+              <>
+                {session.status === 'notRegistered' && (
+                  <div role="alert" class="alert alert-warning alert-soft flex-col items-start">
+                    <span>
+                      Not registered for <b>{appLabel(choice)}</b> yet.
+                    </span>
+                    {choice.kind === 'builtin' && nextBuiltIn(choice.clientId) && (
+                      <button class="btn btn-sm" onClick={tryNextApp}>
+                        Try {appLabel({ kind: 'builtin', clientId: nextBuiltIn(choice.clientId)! })}
+                      </button>
+                    )}
+                  </div>
+                )}
+                {session.status === 'loggedOut' && session.error && (
+                  <div role="alert" class="alert alert-error alert-soft">
+                    <span>{session.error}</span>
+                  </div>
+                )}
+
+                <StepTitle n={1}>How do you connect?</StepTitle>
+                {editing ? (
+                  <MethodPicker
+                    method={method}
+                    onMethod={pickMethod}
+                    choice={choice}
+                    onChoice={choose}
+                    access={access}
+                    ownId={ownId}
+                    onOwnId={setOwnId}
+                  />
+                ) : (
+                  <div class="flex items-center justify-between gap-2 rounded-field bg-base-200 py-1.5 pr-1.5 pl-4 text-sm">
+                    <span>
+                      Using <b>{appLabel(choice)}</b>
+                    </span>
+                    <button class="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
+                      Change
                     </button>
-                  )}
-                </div>
-              )}
-              {session.status === 'loggedOut' && session.error && (
-                <div role="alert" class="alert alert-error alert-soft">
-                  <span>{session.error}</span>
-                </div>
-              )}
+                  </div>
+                )}
 
-              <StepTitle n={1}>How do you connect?</StepTitle>
-              {editing ? (
-                <MethodPicker
-                  method={method}
-                  onMethod={pickMethod}
-                  choice={choice}
-                  onChoice={choose}
-                  access={access}
-                  ownId={ownId}
-                  onOwnId={setOwnId}
-                />
-              ) : (
-                <div class="flex items-center justify-between gap-2 rounded-box bg-base-200 px-3 py-2 text-sm">
-                  <span>
-                    Using <b>{appLabel(choice)}</b>
-                  </span>
-                  <button class="btn btn-ghost btn-xs" onClick={() => setEditing(true)}>
-                    Change
-                  </button>
-                </div>
-              )}
+                <StepTitle n={2}>Connect</StepTitle>
+                <button class="btn btn-primary btn-lg" disabled={connecting || !canConnect} onClick={onConnect}>
+                  {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
+                  {connectLabel}
+                </button>
+                <p class="-mt-1 text-center text-xs text-base-content/70">Requires Spotify Premium.</p>
+              </>
+            )}
+          </div>
+        </section>
 
-              <StepTitle n={2}>Connect</StepTitle>
-              <button class="btn btn-success btn-lg" disabled={connecting || !canConnect} onClick={onConnect}>
-                {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
-                {connectLabel}
-              </button>
-              <p class="text-xs text-base-content/60">Requires Spotify Premium.</p>
-            </>
-          )}
-        </div>
+        {joinCode ? (
+          <button class="btn btn-ghost btn-sm self-center" onClick={() => navigate('./')}>
+            Not invited? Go to the start page
+          </button>
+        ) : (
+          ready && <PlayCard />
+        )}
       </div>
+    </div>
+  );
+}
 
-      {joinCode ? (
-        <button class="btn btn-ghost btn-sm self-center" onClick={() => navigate('./')}>
-          Not invited? Go to the start page
-        </button>
-      ) : (
-        <PlayCard ready={ready} />
-      )}
+/** The wordmark printed on a record sleeve. */
+function HomeHero() {
+  return (
+    <div class="flex flex-col items-center gap-7 lg:items-start">
+      <SleeveStack size="clamp(13rem, 30vw, 22rem)" peek={0.42} fromPeek={0} class="-rotate-2">
+        <div class="flex h-full flex-col justify-end bg-primary p-[8%] text-primary-content">
+          <h1 class="type-display text-[calc(var(--s)*0.19)]">
+            Whose
+            <br />
+            Song?
+          </h1>
+        </div>
+      </SleeveStack>
+      <p class="max-w-sm text-center text-lg text-base-content/70 lg:text-left">
+        Songs from everyone's Spotify library. Guess whose they are.
+      </p>
     </div>
   );
 }
 
 function StepTitle({ n, children }: { n: number; children: ComponentChildren }) {
   return (
-    <h2 class="flex items-center gap-2 font-semibold">
-      <span class="badge badge-primary badge-sm size-6 rounded-full p-0">{n}</span>
+    <h2 class="flex items-center gap-2.5 font-semibold">
+      <span class="type-wide grid size-6 place-items-center rounded-full border border-base-content/25 text-xs tabular-nums">{n}</span>
       {children}
     </h2>
   );
 }
 
-function PlayCard({ ready }: { ready: boolean }) {
+function PlayCard() {
   const [code, setCode] = useState('');
   const join = (e: Event) => {
     e.preventDefault();
@@ -216,28 +225,27 @@ function PlayCard({ ready }: { ready: boolean }) {
     if (/^[A-Z0-9]{4,8}$/.test(c)) openLobby(c, false);
   };
   return (
-    <div class={`card card-border bg-base-100 ${ready ? '' : 'pointer-events-none opacity-50'}`} aria-disabled={!ready}>
-      <div class="card-body gap-4">
-        <h2 class="card-title">Play</h2>
+    <section class="card bg-base-100 shadow-surface">
+      <div class="card-body gap-4 p-5 sm:p-6">
+        <button class="btn btn-primary btn-lg" onClick={() => openLobby(randomLobbyCode(), true)}>
+          Create a new lobby
+        </button>
+        <div class="divider my-0 text-xs text-base-content/70">or join one</div>
         <form onSubmit={join} class="join w-full">
           <input
-            class="input join-item flex-1 font-mono uppercase tracking-widest"
+            class="input input-lg join-item type-wide min-w-0 flex-1 tracking-[0.25em] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case"
             placeholder="Lobby code"
+            aria-label="Lobby code"
             maxLength={8}
             value={code}
             onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-            disabled={!ready}
           />
-          <button class="btn join-item" disabled={!ready || code.length < 4}>
+          <button class="btn btn-lg btn-neutral join-item" disabled={code.length < 4}>
             Join
           </button>
         </form>
-        <div class="divider my-0 text-xs text-base-content/50">or</div>
-        <button class="btn btn-primary" disabled={!ready} onClick={() => openLobby(randomLobbyCode(), true)}>
-          Create a new lobby
-        </button>
       </div>
-    </div>
+    </section>
   );
 }
 
@@ -310,7 +318,7 @@ function useAccessRequest(onActive: (c: AppChoice) => void): AccessState {
 const METHODS: { id: Method; title: string }[] = [
   { id: 'registered', title: "I've been added" },
   { id: 'request', title: 'Request access' },
-  { id: 'own', title: 'Own Spotify app' },
+  { id: 'own', title: 'Own developer app' },
 ];
 
 function MethodPicker({
@@ -335,7 +343,7 @@ function MethodPicker({
       {METHODS.map((m) => {
         const active = method === m.id;
         return (
-          <div key={m.id} class={`rounded-box border ${active ? 'border-primary bg-primary/5' : 'border-base-300'}`}>
+          <div key={m.id} class={`rounded-box border transition-colors ${active ? 'border-primary/60 bg-primary/8' : 'border-base-300 hover:border-base-content/25'}`}>
             <label class="flex cursor-pointer items-center gap-3 p-3">
               <input
                 type="radio"
@@ -344,7 +352,7 @@ function MethodPicker({
                 checked={active}
                 onChange={() => onMethod(m.id)}
               />
-              <span class="font-medium">{m.title}</span>
+              <span class="font-semibold">{m.title}</span>
             </label>
             {active && (
               <div class="px-3 pb-3 pl-10">

@@ -91,6 +91,10 @@ export const SETTINGS_LIMITS = {
 
 export type LibraryStatus = 'none' | 'loading' | 'uploading' | 'ready' | 'error';
 
+/** Whether a player hears the songs: ok, no device chosen, playback failed, or deliberately not playing on their side. */
+export type AudioStatus = 'ok' | 'none' | 'failed' | 'off';
+export const AUDIO_STATUSES: readonly AudioStatus[] = ['ok', 'none', 'failed', 'off'];
+
 export interface PublicPlayer {
   id: string;
   name: string;
@@ -107,6 +111,8 @@ export interface PublicPlayer {
   skipped?: number;
   /** Library includes Spotify top tracks (missing for outdated clients or permissions). */
   hasTop?: boolean;
+  /** Unknown until the player's client reports it. */
+  audio?: AudioStatus;
 }
 
 export interface TrackInfo {
@@ -142,6 +148,19 @@ export interface RoundView {
   waitingFor: string[];
 }
 
+/** A round where at least one person voted but nobody picked any of the owners. */
+export interface UnguessedSong {
+  track: TrackInfo;
+  owners: string[];
+}
+
+/** Songs (from the current pool) two players have in common. */
+export interface TasteOverlap {
+  /** playerId -> songs in the pool */
+  songs: Record<string, number>;
+  pairs: { a: string; b: string; shared: number }[];
+}
+
 export interface LobbyView {
   code: string;
   phase: Phase;
@@ -155,12 +174,17 @@ export interface LobbyView {
   poolSize: number;
   /** Reason the game ended (e.g. out of songs). */
   endReason?: string;
+  /** Lobby phase only. */
+  taste?: TasteOverlap;
+  /** Finished phase only: songs of this game where nobody picked a single owner. */
+  unguessed?: UnguessedSong[];
   serverNow: number;
 }
 
 export type ClientMsg =
   | { t: 'hello'; id: string; secret: string; name: string; avatar?: string; create?: boolean }
-  | { t: 'lib_progress'; loaded: number; total: number; stage?: string }
+  /** `fresh`: a deliberate reload, the old library stays usable until the new one arrives. */
+  | { t: 'lib_progress'; loaded: number; total: number; stage?: string; fresh?: boolean }
   | { t: 'lib_error'; message: string }
   | { t: 'lib_begin'; sources: string[]; kinds?: SourceKind[]; total: number; skipped?: number }
   | { t: 'lib_chunk'; tracks: TrackIn[] }
@@ -175,6 +199,7 @@ export type ClientMsg =
   | { t: 'to_lobby' }
   | { t: 'leave' }
   | { t: 'rename'; name: string }
+  | { t: 'audio'; status: AudioStatus }
   | { t: 'ping' }
   /** Debug: request another player's Spotify top tracks. */
   | { t: 'peek_top'; id: string }

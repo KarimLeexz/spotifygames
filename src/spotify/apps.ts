@@ -27,7 +27,7 @@ export function setAppChoice(choice: AppChoice) {
 }
 
 export function appLabel(choice: AppChoice): string {
-  if (choice.kind === 'custom') return 'Your own app';
+  if (choice.kind === 'custom') return 'Your developer app';
   return BUILT_IN_APPS.find((a) => a.clientId === choice.clientId)?.label ?? 'App';
 }
 

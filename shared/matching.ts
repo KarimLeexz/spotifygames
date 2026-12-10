@@ -8,6 +8,8 @@
  *                and any version with a different set of (featured) artists.
  *
  * Two tracks are merged when they share an ISRC OR produce the same key.
+ *
+ * Changing the key? Bump VERSION in src/spotify/libraryCache.ts, cached libraries carry old keys.
  */
 
 /** Suffixes that do NOT make a track a different song. Matched against a whole cleaned segment. */
