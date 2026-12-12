@@ -1,4 +1,4 @@
-# Whose Song?
+# Ownd?
 
 Online party game for a group of friends: everyone connects Spotify, random songs from the
 players' libraries play on everyone's own Spotify device, and you guess **who has the song saved**.

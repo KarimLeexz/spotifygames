@@ -194,11 +194,7 @@ function HomeHero() {
     <div class="flex flex-col items-center gap-7 lg:items-start">
       <SleeveStack size="clamp(13rem, 30vw, 22rem)" peek={0.42} fromPeek={0} class="-rotate-2">
         <div class="flex h-full flex-col justify-end bg-primary p-[8%] text-primary-content">
-          <h1 class="type-display text-[calc(var(--s)*0.19)]">
-            Whose
-            <br />
-            Song?
-          </h1>
+          <h1 class="type-display text-[calc(var(--s)*0.17)]">Ownd?</h1>
         </div>
       </SleeveStack>
       <p class="max-w-sm text-center text-lg text-base-content/70 lg:text-left">
