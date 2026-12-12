@@ -12,7 +12,7 @@ A private group of internet friends playing together remotely: everyone sits at 
 
 ## Product Purpose
 
-Whose Song? is an online party game: songs from the players' own Spotify libraries play on everyone's Spotify device, and each round the group guesses who has the song saved. It exists to give the friend group a fun, personal game night built from their real music taste. Success is a game night where the reveals spark conversation on the call ("you have THAT saved?").
+Ownd? is an online party game: songs from the players' own Spotify libraries play on everyone's Spotify device, and each round the group guesses who has the song saved. It exists to give the friend group a fun, personal game night built from their real music taste. Success is a game night where the reveals spark conversation on the call ("you have THAT saved?").
 
 ## Positioning
 
@@ -36,7 +36,7 @@ The songs are not a generic quiz catalogue but the players' own libraries (liked
 
 ## Brand Commitments
 
-- Name: "Whose Song?".
+- Name: "Ownd?".
 - UI copy is English, sentence case, and minimal: the owner finds explanatory hint texts "AI-like" and wants as little copy as possible.
 - Must state "Not affiliated with Spotify." and must not look like an official Spotify product.
 

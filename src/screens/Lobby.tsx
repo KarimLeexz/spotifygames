@@ -52,7 +52,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
   /** Logs to the browser console and to the server (Cloudflare logs). */
   const clientLog = useCallback<LogFn>((level, msg, data) => {
     const fn = level === 'error' ? console.error : level === 'warn' ? console.warn : console.log;
-    fn(`[whose-song] ${msg}`, data ?? '');
+    fn(`[ownd] ${msg}`, data ?? '');
     clientRef.current?.send({ t: 'log', level, msg, data });
   }, []);
 
@@ -79,7 +79,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
       onPlay: (_round, trackId) => void playbackRef.current.play(trackId),
       onTopTracks: (id, tracks) => setTopView((cur) => (cur?.id === id ? { id, tracks } : cur)),
       onError: (errCode, message, fatal) => {
-        console.warn(`[whose-song] server error ${errCode}: ${message}`);
+        console.warn(`[ownd] server error ${errCode}: ${message}`);
         if (errCode === 'code_taken') {
           openLobby(randomLobbyCode(), true);
           return;
@@ -88,7 +88,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
         if (fatal) navigate('./');
       },
       onStatus: (status) => {
-        if (status !== 'open') console.info(`[whose-song] connection ${status}`);
+        if (status !== 'open') console.info(`[ownd] connection ${status}`);
         else infoSent.current = false;
         setConn(status);
       },

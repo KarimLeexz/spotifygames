@@ -176,7 +176,7 @@ export function App() {
                   <VinylMark class="size-7" />
                   {/* On the home page the sleeve already prints the name; inside a lobby the bar needs the room. */}
                   <span class={`type-display text-xl ${lobbyBar ? 'sr-only lg:not-sr-only' : showsHome ? 'sr-only' : ''}`}>
-                    Whose Song?
+                    Ownd?
                   </span>
                 </a>
                 {lobbyBar && <LobbyBarStart info={lobbyBar} />}
