@@ -3,9 +3,10 @@
  * `&n=3` changes the number of players (default 8). Not included in production builds.
  */
 import { useState } from 'preact/hooks';
-import type { LabelChoice, LobbyView, PublicPlayer } from '../../shared/protocol';
+import type { ChatEntry, LabelChoice, LobbyView, PublicPlayer } from '../../shared/protocol';
 import { DEFAULT_SETTINGS } from '../../shared/protocol';
 import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
+import { ChatCard } from '../components/Chat';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, type Playback } from '../components/Playback';
 import { useLobbyBar } from '../components/LobbyBar';
@@ -25,6 +26,14 @@ const ALL_PLAYERS: PublicPlayer[] = [
 
 const track = { id: 't1', name: 'Blinding Lights', artists: ['The Weeknd'], album: 'After Hours', image: img('afterhours') };
 
+const PREVIEW_CHAT: ChatEntry[] = [
+  ['p3', 'Anna', 'ok who added 40 minutes of whale sounds'],
+  ['me', 'Karim', 'not me'],
+  ['p6', 'Maximilian Schneider-Weber', 'that was definitely Ben, he plays it every night before sleeping'],
+  ['p4', 'Ben', 'no comment'],
+  ['p8', 'Lea', 'start already 😭'],
+].map(([from, name, text], i) => ({ from, name, text, at: Date.now() - (5 - i) * 47_000 }));
+
 function buildViews(n: number): Record<string, LobbyView> {
   const players = ALL_PLAYERS.slice(0, Math.max(2, Math.min(ALL_PLAYERS.length, n)));
   const has = (id: string) => players.some((p) => p.id === id);
@@ -40,6 +49,7 @@ function buildViews(n: number): Record<string, LobbyView> {
     players,
     roundsPlayed: 4,
     poolSize: 9312,
+    chat: PREVIEW_CHAT,
     serverNow: Date.now(),
   });
 
@@ -50,7 +60,17 @@ function buildViews(n: number): Record<string, LobbyView> {
   );
 
   return {
-    lobby: { ...base('lobby'), taste: { songs, pairs } },
+    lobby: {
+      ...base('lobby'),
+      taste: { songs, pairs },
+      highscores: new URLSearchParams(location.search).has('nohs')
+        ? []
+        : [
+            { name: 'Anna', score: 47, at: Date.now() - 3 * 86_400_000 },
+            { name: 'Maximilian Schneider-Weber', score: 41, at: Date.now() - 86_400_000 },
+            { name: 'Anna', score: 38, at: Date.now() - 9 * 86_400_000 },
+          ],
+    },
     voting: {
       ...base('voting'),
       round: {
@@ -139,17 +159,17 @@ export function Preview({ name }: { name: string }) {
   const base = views[name] ?? views.lobby;
   // Your label pick works here too, so the picker can be tried out.
   const [mine, setMine] = useState<LabelChoice>();
+  const [myName, setMyName] = useState<string>();
+  const [chat, setChat] = useState<ChatEntry[]>(PREVIEW_CHAT);
   // `&nophoto` shows you without a Spotify photo (label with pattern)
   const noPhoto = new URLSearchParams(location.search).has('nophoto');
-  const view =
-    mine || noPhoto
-      ? {
-          ...base,
-          players: base.players.map((p) =>
-            p.id === base.you ? { ...p, label: mine ?? p.label, avatar: noPhoto ? undefined : p.avatar } : p,
-          ),
-        }
-      : base;
+  const view = {
+    ...base,
+    chat: new URLSearchParams(location.search).has('nochat') ? [] : chat,
+    players: base.players.map((p) =>
+      p.id === base.you ? { ...p, name: myName ?? p.name, label: mine ?? p.label, avatar: noPhoto ? undefined : p.avatar } : p,
+    ),
+  };
   // `&guest` shows the screen as a player who is not the host
   const props = { view, isHost: !new URLSearchParams(location.search).has('guest'), send: () => true };
   useLobbyBar({ code: view.code, inviteUrl: '#', phaseLabel: view.phase === 'lobby' ? 'Waiting room' : view.phase === 'finished' ? 'Game over' : 'Round 5 / 20', conn: new URLSearchParams(location.search).has('offline') ? 'offline' : 'open', inGame: view.phase === 'voting' || view.phase === 'reveal', players: view.players.map((p) => ({ name: p.name, label: p.label })), onLeave: () => {}, onRetry: () => {} });
@@ -162,8 +182,14 @@ export function Preview({ name }: { name: string }) {
           {view.phase === 'reveal' && <RevealPanel {...props} />}
           {view.phase === 'finished' && <FinishedPanel {...props} />}
         </section>
-        <aside class="flex min-w-0 flex-col gap-4">
-          <PlayerList {...props} onChooseLabel={setMine} />
+        <aside class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-24 lg:h-[calc(100dvh-7.5rem)] lg:self-start">
+          <PlayerList {...props} onChooseLabel={setMine} onRename={setMyName} class="lg:min-h-0" />
+          <ChatCard
+            chat={view.chat}
+            you={view.you}
+            onSend={(text) => (setChat((c) => [...c, { from: 'me', name: myName ?? 'Karim', text, at: Date.now() }]), true)}
+            class="h-64 shrink-0 lg:h-auto lg:min-h-52 lg:flex-1 lg:shrink"
+          />
           <PlaybackCard playback={fakePlayback} currentTrackId={view.round?.track.id} />
         </aside>
       </div>

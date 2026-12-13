@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { BUILT_IN_APPS } from '../../shared/config';
-import type { AccessStatus, AdminEntry } from '../../shared/protocol';
+import { HIGHSCORE_SHOWN, type AccessStatus, type AdminEntry, type HighScore } from '../../shared/protocol';
 
 interface Entry {
   id: string;
@@ -127,6 +127,24 @@ export class Registry extends DurableObject<Env> {
     entries.push({ id: randomHex(8), name, clientId: app.clientId, status: 'active', createdAt: Date.now() });
     await this.save(entries);
     return true;
+  }
+
+  // ── high scores (all lobbies) ──
+
+  async topScores(): Promise<HighScore[]> {
+    return ((await this.ctx.storage.get<HighScore[]>('highscores')) ?? []).slice(0, HIGHSCORE_SHOWN);
+  }
+
+  /** Adds the final scores of a finished game; returns the new top list. */
+  async addScores(list: HighScore[]): Promise<HighScore[]> {
+    const all = (await this.ctx.storage.get<HighScore[]>('highscores')) ?? [];
+    const next = [...all, ...list]
+      .sort((a, b) => b.score - a.score || a.at - b.at)
+      .slice(0, 20);
+    await this.ctx.storage.put('highscores', next);
+    const top = next.slice(0, HIGHSCORE_SHOWN);
+    log('highscores_updated', { added: list.length, top: top.map((h) => `${h.name} ${h.score}`) });
+    return top;
   }
 
   async move(id: string, appIndex: number): Promise<boolean> {

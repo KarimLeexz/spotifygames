@@ -273,10 +273,47 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
         </div>
       </section>
 
+      <HighScoreCard view={view} />
+
       <TasteCard view={view} />
 
       <SettingsCard view={view} isHost={isHost} send={send} />
     </div>
+  );
+}
+
+/** Best final scores of all games ever played, on any lobby. */
+function HighScoreCard({ view }: { view: LobbyView }) {
+  const list = view.highscores ?? [];
+  if (!list.length) return null;
+  const day = (at: number) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  return (
+    <section class={SURFACE}>
+      <div class="card-body gap-4 p-5 sm:p-7">
+        <h2 class="type-wide text-xl">High scores</h2>
+        <ol class="grid gap-3 sm:grid-cols-3">
+          {list.map((h, i) => (
+            <li
+              key={`${h.at}-${h.name}-${i}`}
+              class={`flex items-center gap-3 rounded-box px-4 py-3 ${i === 0 ? 'bg-primary/12 ring-1 ring-primary/40' : 'bg-base-200'}`}
+            >
+              <span class={`type-wide w-5 shrink-0 text-sm tabular-nums ${i === 0 ? 'text-primary' : 'text-base-content/60'}`} aria-label={`Place ${i + 1}`}>
+                {i + 1}
+              </span>
+              <div class="min-w-0 flex-1">
+                <div class="truncate font-medium" title={h.name}>
+                  {h.name}
+                </div>
+                <time class="block text-xs text-base-content/60" dateTime={new Date(h.at).toISOString()}>
+                  {day(h.at)}
+                </time>
+              </div>
+              <span class={`type-display text-3xl leading-none tabular-nums ${i === 0 ? 'text-primary' : ''}`}>{h.score}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </section>
   );
 }
 

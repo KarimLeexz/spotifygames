@@ -184,6 +184,26 @@ export interface TasteOverlap {
   pairs: { a: string; b: string; shared: number }[];
 }
 
+export interface ChatEntry {
+  /** Sender id; the name is kept so messages of players who left still read right. */
+  from: string;
+  name: string;
+  text: string;
+  at: number;
+}
+
+/** One player's final score of a finished game (all lobbies). */
+export interface HighScore {
+  name: string;
+  score: number;
+  at: number;
+}
+
+export const HIGHSCORE_SHOWN = 3;
+
+export const CHAT_MAX_LEN = 300;
+export const NAME_MAX_LEN = 32;
+
 export interface LobbyView {
   code: string;
   phase: Phase;
@@ -201,6 +221,10 @@ export interface LobbyView {
   taste?: TasteOverlap;
   /** Finished phase only: songs of this game where nobody picked a single owner. */
   unguessed?: UnguessedSong[];
+  /** Lobby phase only: best final scores of all games ever, best first. */
+  highscores?: HighScore[];
+  /** Latest chat messages, oldest first. */
+  chat: ChatEntry[];
   serverNow: number;
 }
 
@@ -222,6 +246,7 @@ export type ClientMsg =
   | { t: 'to_lobby' }
   | { t: 'leave' }
   | { t: 'rename'; name: string }
+  | { t: 'chat'; text: string }
   | { t: 'audio'; status: AudioStatus }
   | { t: 'label'; label: LabelChoice }
   | { t: 'ping' }

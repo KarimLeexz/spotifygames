@@ -8,7 +8,11 @@ import {
   kindOfSource,
   SETTINGS_LIMITS,
   SOURCE_KINDS,
+  CHAT_MAX_LEN,
+  NAME_MAX_LEN,
   type AudioStatus,
+  type ChatEntry,
+  type HighScore,
   type ClientMsg,
   type ErrorCode,
   type LabelChoice,
@@ -50,7 +54,10 @@ interface Player {
   pending?: TrackIn[];
   audio?: AudioStatus;
   label?: LabelChoice;
+  lastChatAt?: number;
 }
+
+const CHAT_KEEP = 60;
 
 /** What survives a restart of the Durable Object (deploys, evictions). Libraries are stored separately. */
 interface SavedState {
@@ -122,7 +129,7 @@ const str = (v: unknown, max: number): string | undefined =>
   typeof v === 'string' && v.length > 0 && v.length <= max ? v : undefined;
 
 const cleanName = (v: unknown): string => {
-  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, 32) : '';
+  const s = typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX_LEN) : '';
   return s || 'Player';
 };
 
@@ -172,6 +179,10 @@ export class Lobby extends DurableObject<Env> {
   private endReason?: string;
   /** Songs of the current game nobody guessed, shown at game over. */
   private unguessed: UnguessedSong[] = [];
+  /** Latest chat messages (in memory only; a restart clears them). */
+  private chat: ChatEntry[] = [];
+  /** Global top scores, refreshed whenever the lobby (re)opens its waiting room. */
+  private highscores: HighScore[] = [];
   private index: SongIndex = { groups: [], playerGroups: new Map() };
   private taste: TasteOverlap = { songs: {}, pairs: [] };
 
@@ -183,6 +194,37 @@ export class Lobby extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     this.restore();
+    if (this.initialized) void this.loadHighscores();
+  }
+
+  private get registry() {
+    return this.env.REGISTRY.get(this.env.REGISTRY.idFromName('main'));
+  }
+
+  private setHighscores(list: HighScore[]) {
+    if (JSON.stringify(list) === JSON.stringify(this.highscores)) return;
+    this.highscores = list;
+    if (this.phase === 'lobby') this.broadcast();
+  }
+
+  private async loadHighscores() {
+    try {
+      this.setHighscores(await this.registry.topScores());
+    } catch (err) {
+      this.log('highscores_failed', { error: String(err) }, 'warn');
+    }
+  }
+
+  /** Every player's final score counts, so one game can fill several places. */
+  private async submitHighscores() {
+    const at = Date.now();
+    const list = [...this.players.values()].filter((p) => p.score > 0).map((p) => ({ name: p.name, score: p.score, at }));
+    if (!list.length || this.roundsPlayed === 0) return;
+    try {
+      this.setHighscores(await this.registry.addScores(list));
+    } catch (err) {
+      this.log('highscores_failed', { error: String(err) }, 'warn');
+    }
   }
 
   /** Structured log line (visible in Cloudflare Workers Logs / `wrangler tail`). */
@@ -257,6 +299,7 @@ export class Lobby extends DurableObject<Env> {
       this.code = code;
       this.hostId = id;
       this.log('lobby_created', { playerId: id, name: cleanName(msg.name) });
+      void this.loadHighscores();
     } else if (msg.create && !this.players.has(id)) {
       return this.fail(ws, 'code_taken', 'Lobby code already in use');
     }
@@ -398,6 +441,7 @@ export class Lobby extends DurableObject<Env> {
     this.recentPicks = [];
     this.endReason = undefined;
     this.unguessed = [];
+    this.chat = [];
     this.index = { groups: [], playerGroups: new Map() };
     this.taste = { songs: {}, pairs: [] };
     this.wipeStorage();
@@ -624,9 +668,23 @@ export class Lobby extends DurableObject<Env> {
     const isHost = id === this.hostId;
 
     switch (msg.t) {
-      case 'rename':
-        p.name = this.uniqueName(cleanName(msg.name), id);
+      case 'rename': {
+        const name = this.uniqueName(cleanName(msg.name), id);
+        if (name === p.name) return;
+        this.log('player_renamed', { from: p.name, to: name, playerId: id });
+        p.name = name;
         break;
+      }
+      case 'chat': {
+        const text = typeof msg.text === 'string' ? msg.text.replace(/\s+/g, ' ').trim().slice(0, CHAT_MAX_LEN) : '';
+        if (!text) return;
+        const now = Date.now();
+        if (now - (p.lastChatAt ?? 0) < 400) return;
+        p.lastChatAt = now;
+        this.chat.push({ from: id, name: p.name, text, at: now });
+        if (this.chat.length > CHAT_KEEP) this.chat.splice(0, this.chat.length - CHAT_KEEP);
+        break;
+      }
       case 'audio':
         if (!AUDIO_STATUSES.includes(msg.status) || p.audio === msg.status) return;
         p.audio = msg.status;
@@ -776,6 +834,7 @@ export class Lobby extends DurableObject<Env> {
         this.phase = 'lobby';
         this.round = undefined;
         this.endReason = undefined;
+        void this.loadHighscores();
         break;
       case 'leave':
         this.log('player_left', this.who(id));
@@ -972,6 +1031,7 @@ export class Lobby extends DurableObject<Env> {
     this.round = undefined;
     this.endReason = reason;
     this.broadcast();
+    void this.submitHighscores();
   }
 
   // ───────────────────────────── output ─────────────────────────────
@@ -1017,6 +1077,8 @@ export class Lobby extends DurableObject<Env> {
       endReason: this.endReason,
       taste: this.phase === 'lobby' ? { songs: this.taste.songs, pairs: this.taste.pairs } : undefined,
       unguessed: this.phase === 'finished' ? this.unguessed : undefined,
+      highscores: this.phase === 'lobby' ? this.highscores : undefined,
+      chat: this.chat,
       serverNow: Date.now(),
     };
   }

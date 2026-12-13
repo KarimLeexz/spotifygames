@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
-import { LABEL_PATTERN_COUNT, type ClientMsg, type LabelChoice, type LobbyView, type PublicPlayer } from '../../shared/protocol';
+import { useState } from 'preact/hooks';
+import { LABEL_PATTERN_COUNT, NAME_MAX_LEN, type ClientMsg, type LabelChoice, type LobbyView, type PublicPlayer } from '../../shared/protocol';
 import { Avatar, IconCheck, IconCrown, IconRefresh, IconSpeaker, IconSpeakerX, IconTrend, IconX, LABEL_HUES, useConfirm, usePlayerLabel } from './ui';
 
 /** Your own avatar opens a small picker for your label's colour and, without a photo, its pattern. */
@@ -57,6 +58,49 @@ function LabelPicker({ player, onChoose, children }: { player: PublicPlayer; onC
   );
 }
 
+/** Your own name: click to edit, Enter saves, Escape cancels. */
+function OwnName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  if (!editing)
+    return (
+      <button
+        type="button"
+        class="truncate rounded-sm text-left underline decoration-base-content/20 decoration-dotted underline-offset-4 hover:decoration-base-content/60 focus-visible:outline-2 focus-visible:outline-primary"
+        title="Change your name"
+        onClick={() => setEditing(true)}
+      >
+        {name}
+      </button>
+    );
+  const done = (input: HTMLInputElement, save: boolean) => {
+    const v = input.value.replace(/\s+/g, ' ').trim();
+    setEditing(false);
+    if (save && v && v !== name) onRename(v);
+  };
+  return (
+    <input
+      class="input input-xs w-full min-w-0 font-medium"
+      aria-label="Your name"
+      defaultValue={name}
+      maxLength={NAME_MAX_LEN}
+      ref={(el) => {
+        if (el && document.activeElement !== el) {
+          el.focus();
+          el.select();
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.isComposing) e.currentTarget.blur();
+        else if (e.key === 'Escape') {
+          e.currentTarget.dataset.cancel = '1';
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={(e) => done(e.currentTarget, !e.currentTarget.dataset.cancel)}
+    />
+  );
+}
+
 function AudioMark({ p }: { p: PublicPlayer }) {
   if (!p.connected || !p.audio || p.audio === 'ok') return null;
   if (p.audio === 'off')
@@ -85,6 +129,9 @@ interface Props {
   onChooseLabel?: (label: LabelChoice) => void;
   /** Open a player's top songs. */
   onShowTop?: (p: PublicPlayer) => void;
+  /** Change your own name. */
+  onRename?: (name: string) => void;
+  class?: string;
 }
 
 function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: string; busy?: boolean; ok?: boolean } {
@@ -119,7 +166,7 @@ function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: str
   }
 }
 
-export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel, onShowTop }: Props) {
+export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel, onShowTop, onRename, class: cls = '' }: Props) {
   const inGame = view.phase !== 'lobby';
   const players = inGame ? [...view.players].sort((a, b) => b.score - a.score) : view.players;
   const [confirmDialog, confirm] = useConfirm();
@@ -136,22 +183,22 @@ export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel,
   };
 
   return (
-    <section class="card bg-base-100 shadow-surface">
-      <div class="card-body gap-2 p-4">
+    <section class={`card bg-base-100 shadow-surface ${cls}`}>
+      <div class="card-body min-h-0 gap-2 p-4">
         <div class="flex items-center justify-between">
           <h2 class="type-wide text-lg">Players</h2>
           <span class="flex items-center gap-1.5 text-xs text-base-content/70">
             <span class="status status-success" /> {online} online
           </span>
         </div>
-        <ul class="-mx-2 flex flex-col divide-y divide-base-content/5">
+        <ul class="-mx-2 flex min-h-0 flex-col divide-y divide-base-content/5 overflow-y-auto">
           {players.map((p) => {
             const s = statusLine(p, view);
             const host = p.id === view.hostId;
             const you = p.id === view.you;
             const busyLoading = (p.library === 'loading' || p.library === 'uploading') && p.total > 0 && p.connected && !inGame;
             return (
-              <li key={p.id} class={`group flex items-center gap-3 rounded-box px-2 py-2 ${you ? 'border-transparent bg-base-200' : ''}`}>
+              <li key={p.id} class={`group flex items-center gap-3 rounded-box px-2 py-1.5 ${you ? 'border-transparent bg-base-200' : ''}`}>
                 <div class="indicator shrink-0">
                   {host && (
                     <span class="indicator-item indicator-start tooltip tooltip-right" data-tip="Host">
@@ -170,7 +217,7 @@ export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel,
                 </div>
                 <div class="min-w-0 flex-1">
                   <div class="flex items-center gap-1 font-medium">
-                    <span class="truncate">{p.name}</span>
+                    {you && onRename ? <OwnName name={p.name} onRename={onRename} /> : <span class="truncate">{p.name}</span>}
                     {you && <span class="text-xs font-normal text-base-content/70">(you)</span>}
                   </div>
                   <div class={`flex items-center gap-1 text-xs ${s.cls ?? 'text-base-content/70'}`}>

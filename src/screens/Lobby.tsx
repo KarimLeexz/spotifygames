@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { isLabelChoice, type LabelChoice, type LobbyView, type TopTrack } from '../../shared/protocol';
 import { TopSongsDialog } from '../components/TopSongsDebug';
 import { navigate, openLobby } from '../app';
+import { ChatCard } from '../components/Chat';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, usePlayback } from '../components/Playback';
 import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
@@ -62,7 +63,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
 
   // ── connection ──
   useEffect(() => {
-    const client = new LobbyClient(code, playerIdentity(), { name: profile.name, avatar: profile.avatar }, create, {
+    const client = new LobbyClient(code, playerIdentity(), { name: load<string>('sg.name') || profile.name, avatar: profile.avatar }, create, {
       onState: (s) => {
         setClockOffset(s.serverNow - Date.now());
         setView(s);
@@ -107,6 +108,12 @@ export function LobbyScreen({ code, create, profile }: Props) {
   useEffect(() => {
     if (conn === 'open' && myLabel) send({ t: 'label', label: myLabel });
   }, [conn, myLabel]);
+  // A changed name is remembered too, so new lobbies use it instead of the Spotify name.
+  const rename = (name: string) => {
+    save('sg.name', name);
+    send({ t: 'rename', name });
+  };
+
   const chooseLabel = (label: LabelChoice) => {
     save('sg.label', label);
     setMyLabel(label);
@@ -295,17 +302,26 @@ export function LobbyScreen({ code, create, profile }: Props) {
           )}
           {panel}
         </section>
-        <aside class="flex min-w-0 flex-col gap-4">
+        {/* On desktop the column sticks and the chat takes what is left, so the playback card stays on screen. */}
+        <aside class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-24 lg:h-[calc(100dvh-7.5rem)] lg:self-start">
           <PlayerList
             view={view}
             isHost={isHost}
             send={send}
             onReloadLibrary={reloadLibrary}
             onChooseLabel={chooseLabel}
+            onRename={rename}
+            class="lg:min-h-0"
             onShowTop={(p) => {
               setTopView({ id: p.id });
               send({ t: 'peek_top', id: p.id });
             }}
+          />
+          <ChatCard
+            chat={view.chat}
+            you={view.you}
+            onSend={(text) => send({ t: 'chat', text })}
+            class="h-64 shrink-0 lg:h-auto lg:min-h-52 lg:flex-1 lg:shrink"
           />
           <PlaybackCard
             playback={playback}
