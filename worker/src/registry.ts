@@ -132,11 +132,23 @@ export class Registry extends DurableObject<Env> {
   // ── high scores (all lobbies) ──
 
   async topScores(): Promise<HighScore[]> {
+    await this.seedScores();
     return ((await this.ctx.storage.get<HighScore[]>('highscores')) ?? []).slice(0, HIGHSCORE_SHOWN);
+  }
+
+  /** Scores from before the tracker existed; each one is added exactly once. */
+  private async seedScores() {
+    const seeds: { key: string; entry: HighScore }[] = [{ key: 'seed:khalil-136', entry: { name: 'Khalil', score: 136, at: Date.UTC(2026, 11, 12) } }];
+    for (const { key, entry } of seeds) {
+      if (await this.ctx.storage.get(key)) continue;
+      await this.ctx.storage.put(key, true);
+      await this.addScores([entry]);
+    }
   }
 
   /** Adds the final scores of a finished game; returns the new top list. */
   async addScores(list: HighScore[]): Promise<HighScore[]> {
+    await this.seedScores();
     const all = (await this.ctx.storage.get<HighScore[]>('highscores')) ?? [];
     const next = [...all, ...list]
       .sort((a, b) => b.score - a.score || a.at - b.at)
