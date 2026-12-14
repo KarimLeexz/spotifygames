@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 124">
+  <defs>
+    <g id="eye" transform="rotate(16)">
+      <ellipse rx="46" ry="59" fill="#eef3e8" stroke="#121f19" stroke-width="6"/>
+      <g transform="translate(12 -1)">
+        <ellipse rx="28" ry="42" fill="#121f19"/>
+        <ellipse rx="12" ry="17" fill="#e3b04b"/>
+        <ellipse rx="5" ry="7" fill="#121f19"/>
+        <ellipse cx="-9" cy="-23" rx="6" ry="9" fill="#eef3e8"/>
+      </g>
+    </g>
+  </defs>
+  <use href="#eye" x="52" y="62"/>
+  <use href="#eye" x="150" y="62"/>
+</svg>

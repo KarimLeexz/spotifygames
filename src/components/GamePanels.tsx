@@ -18,7 +18,9 @@ import {
   IconHeart,
   IconList,
   IconTrend,
-  IconMusic,
+  HouseSleeve,
+  SideEyeMark,
+  IconPlay,
   IconSpeakerX,
   IconX,
   PlayerOrderContext,
@@ -225,51 +227,67 @@ function SourceToggles({ view, onChange }: { view: LobbyView; onChange: (sources
 }
 
 export function LobbyPanel({ view, isHost, send }: PanelProps) {
+  const roster = useContext(PlayerOrderContext);
   const ready = view.players.filter((p) => p.library === 'ready');
   const loading = view.players.filter((p) => p.library === 'loading' || p.library === 'uploading' || p.library === 'none');
+  const loadingNames = loading.map((p) => p.name).join(', ');
   const s = view.settings;
   const deaf = view.players.filter((p) => p.connected && (p.audio === 'none' || p.audio === 'failed'));
   return (
     <div class="flex flex-col gap-6">
       <section class={SURFACE}>
         <div class="card-body gap-5 p-5 sm:flex-row sm:items-center sm:p-7">
-          <div class="min-w-0 flex-1">
-            <p class="type-display text-4xl sm:text-5xl">
-              <span class="tabular-nums">{view.poolSize.toLocaleString()}</span> songs
-            </p>
-            <p class="mt-2 text-base-content/70">
-              {ready.length} of {view.players.length} {view.players.length === 1 ? 'library' : 'libraries'} ready,{' '}
-              {s.mode === 'rounds' ? `${s.rounds} rounds` : `first to ${s.targetScore} points`}
-            </p>
-            <p class="mt-1 text-sm text-base-content/70">
-              Guess who has each song saved: +{s.correctPoints} per right person, −{s.wrongPoints} per wrong one
-            </p>
-            {loading.length > 0 && (
-              <p class="mt-1 flex items-center gap-2 truncate text-sm text-base-content/70">
-                <span class="loading loading-dots loading-xs" />
-                Loading {loading.map((p) => p.name).join(', ')}
+          <div class="flex min-w-0 flex-1 items-center gap-6">
+            <div class="hidden xl:block">
+              <SleeveStack
+                size="6rem"
+                peek={0.62}
+                class="-rotate-6"
+                owners={ready.map((p) => playerLabel(p.name, roster))}
+              >
+                <HouseSleeve />
+              </SleeveStack>
+            </div>
+            <div class="min-w-0 flex-1">
+              <h2 class="type-display text-3xl text-balance sm:text-4xl">
+                {view.poolSize.toLocaleString()} {view.poolSize === 1 ? 'song' : 'songs'}
+              </h2>
+              <p class="mt-2 text-base font-medium">
+                {ready.length} of {view.players.length} {view.players.length === 1 ? 'library' : 'libraries'} ready
               </p>
-            )}
+              {loading.length > 0 && (
+                <p class="mt-1 flex items-center gap-2 text-sm text-base-content/70">
+                  <span class="loading loading-dots loading-xs shrink-0" />
+                  <span class="truncate" title={loadingNames}>
+                    Loading {loadingNames}
+                  </span>
+                </p>
+              )}
+            </div>
           </div>
           {isHost ? (
-            <div class="flex shrink-0 flex-col items-stretch gap-2 sm:items-end">
-              <div class="aura aura-glow text-primary">
-                <button class="btn btn-primary btn-lg w-full px-8 sm:w-auto" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
-                  Start game
-                </button>
-              </div>
+            <div class="flex min-w-0 flex-col items-stretch gap-2 sm:max-w-52 sm:items-end">
+              <button class="btn btn-primary btn-lg px-6" disabled={!ready.length} onClick={() => send({ t: 'start' })}>
+                <IconPlay class="size-4 fill-current" /> Start game
+              </button>
               {deaf.length > 0 && (
-                <p class="flex items-center gap-1.5 text-sm text-warning" title={deaf.map((p) => p.name).join(', ')}>
+                <p class="flex items-center gap-1.5 text-sm wrap-anywhere text-warning" title={deaf.map((p) => p.name).join(', ')}>
                   <IconSpeakerX class="size-4 shrink-0" />
                   {deaf.length === 1 ? `${deaf[0].name} can't hear yet` : `${deaf.length} can't hear yet`}
                 </p>
               )}
             </div>
           ) : (
-            <span class="flex shrink-0 items-center gap-2 text-sm text-base-content/70">
+            <span class="flex items-center gap-2 text-sm text-base-content/70">
               <span class="loading loading-dots loading-sm" /> Waiting for the host to start
             </span>
           )}
+        </div>
+        <div class="grid grid-cols-2 items-center gap-x-3 gap-y-1 border-t sm:flex sm:flex-wrap sm:gap-x-5 border-base-content/10 px-5 py-3 text-sm text-base-content/80 sm:px-7">
+          <span class="font-semibold">{s.mode === 'rounds' ? `${s.rounds} rounds` : `First to ${s.targetScore} points`}</span>
+          <span>{s.voteSeconds}s to vote</span>
+          <span><b class="text-success">+{s.correctPoints}</b> per correct pick</span>
+          <span><b class="text-error">−{s.wrongPoints}</b> per wrong pick</span>
         </div>
       </section>
 
@@ -291,24 +309,29 @@ function HighScoreCard({ view }: { view: LobbyView }) {
     <section class={SURFACE}>
       <div class="card-body gap-4 p-5 sm:p-7">
         <h2 class="type-wide text-xl">High scores</h2>
-        <ol class="grid gap-3 sm:grid-cols-3">
+        <ol class="grid divide-y divide-base-content/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
           {list.map((h, i) => (
             <li
               key={`${h.at}-${h.name}-${i}`}
-              class={`flex items-center gap-3 rounded-box px-4 py-3 ${i === 0 ? 'bg-primary/12 ring-1 ring-primary/40' : 'bg-base-200'}`}
+              class="flex min-w-0 items-center gap-2 py-3 first:pt-0 last:pb-0 sm:px-3 sm:py-0 sm:first:pl-0 sm:last:pr-0 xl:gap-3 xl:px-5"
             >
-              <span class={`type-wide w-5 shrink-0 text-sm tabular-nums ${i === 0 ? 'text-primary' : 'text-base-content/60'}`} aria-label={`Place ${i + 1}`}>
+              <span
+                class={`rank-record type-wide grid size-8 shrink-0 place-items-center rounded-full text-xs xl:size-10 ${
+                  i === 0 ? 'bg-primary text-primary-content' : 'bg-base-300 text-base-content'
+                }`}
+                aria-label={`Place ${i + 1}`}
+              >
                 {i + 1}
               </span>
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium" title={h.name}>
                   {h.name}
                 </div>
-                <time class="block text-xs text-base-content/60" dateTime={new Date(h.at).toISOString()}>
+                <time class="block text-xs text-base-content/75" dateTime={new Date(h.at).toISOString()}>
                   {day(h.at)}
                 </time>
               </div>
-              <span class={`type-display text-3xl leading-none tabular-nums ${i === 0 ? 'text-primary' : ''}`}>{h.score}</span>
+              <span class={`type-display text-2xl leading-none tabular-nums xl:text-3xl ${i === 0 ? 'text-primary' : ''}`}>{h.score}</span>
             </li>
           ))}
         </ol>
@@ -482,9 +505,7 @@ function TrackHero({
           {cover ? (
             <img src={cover} alt={`Cover of ${track.album}`} />
           ) : (
-            <div class="grid h-full place-items-center bg-base-300">
-              <IconMusic class="size-10 opacity-40" />
-            </div>
+            <HouseSleeve />
           )}
         </SleeveStack>
         {sticker}
@@ -615,23 +636,27 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
       />
 
       <div>
-        <h3 class="type-wide mb-3 text-xl">Who has this song saved?</h3>
+        <h3 class="type-wide mb-4 flex items-center gap-2.5 text-xl">
+          <SideEyeMark class="w-10 shrink-0" />
+          {r.myLocked ? (selected.length ? 'Your picks' : 'No vote') : 'Who saved this one?'}
+        </h3>
         <div class="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {view.players.map((p) => {
             const on = selected.includes(p.id);
             return (
               <button
                 key={p.id}
-                class={`btn h-auto min-h-12 justify-start gap-3 py-1 pr-4 pl-1 ${
-                  on ? 'btn-primary' : 'border-base-300 bg-base-100/85 hover:border-base-content/30'
+                class={`btn h-auto min-h-14 min-w-0 justify-start gap-3 rounded-box py-1 pr-3 pl-2 ${
+                  on ? 'btn-primary' : 'border-base-300 bg-base-200/65 hover:border-primary/70'
                 } ${r.myLocked ? 'pointer-events-none' : ''} ${r.myLocked && !on ? 'opacity-50' : ''} ${!p.connected ? 'opacity-75' : ''}`}
                 aria-disabled={r.myLocked}
                 onClick={() => toggle(p.id)}
                 aria-pressed={on}
+                title={p.name}
               >
                 <Avatar name={p.name} src={p.avatar} size="size-9" />
                 <span class="truncate text-base">{p.name}</span>
-                {on && <IconCheck class="ml-auto size-5 shrink-0" />}
+                {on && <IconCheck class="ml-auto size-5 shrink-0 rounded-full bg-primary-content p-0.5 text-primary" />}
               </button>
             );
           })}
@@ -680,7 +705,7 @@ function ScoreSticker({ value }: { value: number }) {
   const color = value > 0 ? 'bg-secondary text-secondary-content' : value < 0 ? 'bg-error text-error-content' : 'bg-base-300 text-base-content';
   return (
     <div
-      class={`sticker pop absolute -bottom-4 -left-4 z-10 size-16 sm:size-18 ${color}`}
+      class={`sticker pop outline-1 -outline-offset-5 outline-current absolute -bottom-4 -left-4 z-10 size-16 sm:size-18 ${color}`}
       role="img"
       aria-label={`You got ${value} points this round`}
     >
@@ -720,7 +745,9 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
       />
 
       <section>
-        <h3 class="type-wide mb-3 text-xl">Saved by</h3>
+        <h3 class="type-wide mb-3 flex items-center gap-2.5 text-xl">
+          <SideEyeMark class="w-10" /> Saved by
+        </h3>
         {rev.owners.length ? (
           <ul class="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2">
             {rev.owners.map((o) => {
@@ -969,9 +996,7 @@ function UnguessedSleeve({ song, view }: { song: UnguessedSong; view: LobbyView 
         {cover ? (
           <img src={cover} alt={`Cover of ${song.track.album}`} loading="lazy" />
         ) : (
-          <div class="grid h-full place-items-center bg-base-300">
-            <IconMusic class="size-8 opacity-40" />
-          </div>
+          <HouseSleeve />
         )}
       </div>
       <div class="min-w-0">

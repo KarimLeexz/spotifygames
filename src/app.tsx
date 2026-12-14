@@ -5,7 +5,7 @@ import { getAppChoice } from './spotify/apps';
 import { getAccessToken, handleCallback, hasRequiredScopes, loggedInClientId, logout } from './spotify/auth';
 import { fetchProfile, NotRegisteredError, type Profile } from './spotify/library';
 import { SpotifyError } from './spotify/api';
-import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, useConfirm, VinylMark, type RosterEntry } from './components/ui';
+import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, useConfirm, SideEyeMark, type RosterEntry } from './components/ui';
 import { HomeScreen } from './screens/Home';
 import { LobbyScreen } from './screens/Lobby';
 import { AdminScreen } from './screens/Admin';
@@ -155,16 +155,13 @@ export function App() {
     navigate('./');
   };
 
-  // The start page (also shown for an invite link before login) prints the name on its sleeve.
-  const showsHome = route.name === 'home' || (route.name === 'lobby' && session.status !== 'ready');
-
   return (
     <ToastProvider>
       <PlayerOrderContext.Provider value={lobbyBar?.players ?? NO_PLAYERS}>
         <div class="flex min-h-screen flex-col bg-base-200">
           <header class="sticky top-0 z-30 border-b border-base-300/70 bg-base-200/85 backdrop-blur">
-            <div class="navbar mx-auto max-w-6xl px-4 sm:px-6">
-              <div class="navbar-start w-auto min-w-0 flex-1 gap-1">
+            <div class="navbar mx-auto max-w-6xl flex-wrap gap-y-2 px-3 sm:px-6">
+              <div class="navbar-start w-auto flex-auto gap-1">
                 <a
                   href={APP_URL}
                   class="inline-flex items-center gap-2.5 rounded-field py-1 pr-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
@@ -173,10 +170,9 @@ export function App() {
                     void goHome();
                   }}
                 >
-                  <VinylMark class="size-7" />
-                  {/* On the home page the sleeve already prints the name; inside a lobby the bar needs the room. */}
-                  <span class={`type-display text-xl ${lobbyBar ? 'sr-only lg:not-sr-only' : showsHome ? 'sr-only' : ''}`}>
-                    Ownd?
+                  <SideEyeMark class={lobbyBar ? 'w-8 sm:w-11' : 'w-11'} />
+                  <span class={`type-display -skew-x-6 text-xl whitespace-nowrap ${lobbyBar ? 'sr-only lg:not-sr-only' : ''}`}>
+                    Side Eye
                   </span>
                 </a>
                 {lobbyBar && <LobbyBarStart info={lobbyBar} />}
@@ -185,7 +181,7 @@ export function App() {
                 {lobbyBar && <LobbyBarEnd info={lobbyBar} />}
                 {session.status === 'ready' && (
                   <div class="dropdown dropdown-end">
-                    <div tabIndex={0} role="button" class="btn btn-ghost gap-2 pr-3 pl-1">
+                    <div tabIndex={0} role="button" class="btn btn-ghost gap-2 px-1 sm:pr-3">
                       <Avatar name={session.profile.name} src={session.profile.avatar} size="size-7" />
                       <span class={`hidden max-w-40 truncate font-medium ${lobbyBar ? 'xl:inline' : 'sm:inline'}`}>
                         {session.profile.name}

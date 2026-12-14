@@ -9,6 +9,7 @@ import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../componen
 import { ChatCard } from '../components/Chat';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, type Playback } from '../components/Playback';
+import { HomeScreen } from '../screens/Home';
 import { useLobbyBar } from '../components/LobbyBar';
 
 const img = (seed: string) => `https://picsum.photos/seed/${seed}/300/300`;
@@ -154,6 +155,14 @@ const fakePlayback: Playback = {
 };
 
 export function Preview({ name }: { name: string }) {
+  if (name === 'home') {
+    const profile = { id: 'me', name: 'Karim' };
+    return <HomeScreen session={{ status: 'ready', profile }} onSessionChange={() => {}} />;
+  }
+  return <LobbyPreview name={name} />;
+}
+
+function LobbyPreview({ name }: { name: string }) {
   const n = Number(new URLSearchParams(location.search).get('n') ?? 8);
   const views = buildViews(n);
   const base = views[name] ?? views.lobby;

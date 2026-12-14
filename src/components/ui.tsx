@@ -3,6 +3,7 @@ import { createContext } from 'preact';
 import { useCallback, useContext, useRef, useState } from 'preact/hooks';
 import { LABEL_PATTERN_COUNT, type LabelChoice } from '../../shared/protocol';
 import { applyMode, currentMode, type Mode } from '../theme';
+import eyes from '../side-eye.svg';
 
 // ───────────────────────────── icons ─────────────────────────────
 
@@ -74,15 +75,32 @@ export const IconExternal = svg('M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 
 
 // ───────────────────────────── record ─────────────────────────────
 
-/** Small vinyl mark used as the logo. */
-export function VinylMark({ class: cls = 'size-6' }: IconProps) {
+export function SideEyeMark({ class: cls = 'w-11' }: IconProps) {
+  return <img src={eyes} width="202" height="124" class={cls} alt="" />;
+}
+
+/** The house sleeve doubles as artwork for tracks without a cover. */
+export function HouseSleeve() {
   return (
-    <svg viewBox="0 0 32 32" class={cls} aria-hidden="true">
-      <circle cx="16" cy="16" r="15" fill="currentColor" class="text-base-content" />
-      <circle cx="16" cy="16" r="11" fill="none" stroke-width="1" class="stroke-base-100/25" />
-      <circle cx="16" cy="16" r="5.5" class="fill-primary" />
-      <circle cx="16" cy="16" r="1.3" fill="currentColor" class="text-base-content" />
-    </svg>
+    <div class="house-sleeve" aria-hidden="true">
+      <svg viewBox="0 0 360 360" fill="currentColor">
+        <g font-size="12" font-weight="800" letter-spacing="1">
+          <text x="21" y="30">SE–001</text>
+          <text x="307" y="30" text-anchor="end">STEREO</text>
+          <g fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="321" cy="25" r="7" />
+            <circle cx="331" cy="25" r="7" />
+          </g>
+        </g>
+        <g fill="none" stroke-width="18">
+          <path d="M-10 87 C80 87 70 200 170 200 S280 87 370 87" stroke="currentColor" />
+          <path d="M-10 110 C80 110 70 223 170 223 S280 110 370 110" stroke="#ff8f70" />
+          <path d="M-10 133 C80 133 70 246 170 246 S280 133 370 133" stroke="#eef3e8" />
+        </g>
+        <text class="type-display" x="53" y="321" font-size="82" textLength="317" lengthAdjust="spacingAndGlyphs" transform="skewX(-6)">Side Eye</text>
+      </svg>
+      <SideEyeMark class="absolute top-[15%] left-[14%] w-[72%] -rotate-6" />
+    </div>
   );
 }
 

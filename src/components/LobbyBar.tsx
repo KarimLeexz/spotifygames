@@ -42,7 +42,7 @@ export function LobbyBarStart({ info }: { info: LobbyBarInfo }) {
       <div class="divider divider-horizontal mx-0 hidden sm:flex" aria-hidden="true" />
       <div class="flex items-baseline gap-2" aria-label={`Lobby ${info.code}`}>
         <span class="hidden text-sm text-base-content/70 md:inline">Lobby</span>
-        <span class="type-display text-2xl tracking-[0.08em]">{info.code}</span>
+        <span class="type-display text-lg tracking-[0.04em] sm:text-2xl sm:tracking-[0.08em]">{info.code}</span>
       </div>
       <CopyButton text={info.inviteUrl} label="Invite link" labelClass="hidden sm:inline" class="btn btn-sm btn-soft btn-primary" />
     </div>

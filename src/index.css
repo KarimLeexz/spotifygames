@@ -24,6 +24,31 @@ body {
   font-stretch: 100%;
 }
 
+::selection {
+  color: var(--color-secondary-content);
+  background: var(--color-secondary);
+}
+
+:focus-visible {
+  outline-color: var(--color-primary);
+}
+
+input {
+  caret-color: var(--color-primary);
+}
+
+input::placeholder {
+  color: color-mix(in oklab, currentColor 70%, transparent);
+}
+
+html {
+  scrollbar-color: color-mix(in oklab, var(--color-base-content) 40%, transparent) transparent;
+}
+
+a {
+  text-underline-offset: 0.18em;
+}
+
 /* ───────────── type ─────────────
    One family (Archivo); its width axis carries the hierarchy. */
 
@@ -59,6 +84,29 @@ body {
 
 /* ───────────── record sleeve + vinyl ─────────────
    --s: sleeve size, --peek: how far the record sticks out (fraction of --s). */
+
+.house-sleeve {
+  position: relative;
+  background: #e3b04b;
+  color: #121f19;
+  height: 100%;
+}
+
+.home-record {
+  --cover-size: min(54vw, 14rem);
+}
+
+@media (width < 64rem) and (height < 50rem) {
+  .home-record {
+    --cover-size: min(48vw, 21svh);
+  }
+}
+
+@media (width >= 64rem) {
+  .home-record {
+    --cover-size: min(30vw, 23rem);
+  }
+}
 
 .sleeve-stack {
   --s: 10rem;
@@ -170,6 +218,13 @@ body {
 }
 
 /* ───────────── score sticker ───────────── */
+
+.rank-record {
+  box-shadow:
+    inset 0 0 0 3px #121f19,
+    inset 0 0 0 4px #35473d,
+    inset 0 0 0 6px #121f19;
+}
 
 .sticker {
   display: inline-grid;

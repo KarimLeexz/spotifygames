@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { BUILT_IN_APPS } from '../../shared/config';
 import type { AccessStatus } from '../../shared/protocol';
 import { navigate, openLobby, type Session } from '../app';
-import { Avatar, CopyButton, IconExternal, SleeveStack, SpotifyLogo, useToast } from '../components/ui';
+import { Avatar, CopyButton, HouseSleeve, IconExternal, SleeveStack, SpotifyLogo, useToast } from '../components/ui';
 import { REDIRECT_URI } from '../env';
 import { accessStatus, requestAccess } from '../net/api';
 import { randomLobbyCode } from '../net/lobbyClient';
@@ -33,16 +33,17 @@ const CLIENT_ID_RE = /^[0-9a-f]{32}$/i;
 export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
   const ready = session.status === 'ready';
   const [choice, setChoice] = useState<AppChoice>(getAppChoice);
+  const [firstVisit] = useState(() => !hasAppChoice() && !loggedInClientId() && session.status === 'loggedOut');
   const [method, setMethod] = useState<Method>(() => {
     if (getAccessRequestToken()) return 'request';
-    if (choice.kind === 'custom') return 'own';
+    if (firstVisit || choice.kind === 'custom') return 'own';
     // Refused on the last built-in app: requesting access is the way forward.
     if (session.status === 'notRegistered' && !nextBuiltIn(choice.clientId)) return 'request';
     return 'registered';
   });
   // Returning visitors see a one-line summary of their choice; new visitors pick first.
   const [editing, setEditing] = useState(
-    () => !(hasAppChoice() || loggedInClientId()) || session.status === 'notRegistered' || !!getAccessRequestToken(),
+    () => firstVisit || session.status === 'notRegistered' || method === 'request',
   );
   const [ownId, setOwnId] = useState(choice.kind === 'custom' ? choice.clientId : '');
   const [connecting, setConnecting] = useState(false);
@@ -74,7 +75,6 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
   };
 
   const ownValid = CLIENT_ID_RE.test(ownId);
-  const pending = access.status?.status === 'pending';
   const canConnect = method === 'registered' || (method === 'own' && ownValid);
 
   const onConnect = () => {
@@ -83,6 +83,8 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
       choose({ kind: 'custom', clientId: ownId });
       void connect(ownId);
     } else if (method === 'registered') {
+      // App 1 is preselected inside this option, so it may never fire onChange.
+      setAppChoice(choice);
       void connect(choice.clientId);
     }
   };
@@ -95,14 +97,22 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
     void connect(next);
   };
 
-  const connectLabel =
-    method === 'request' ? (pending ? 'Waiting for access…' : 'Request access first') : method === 'own' && !ownValid ? 'Paste your Client ID first' : 'Connect with Spotify';
+  const connectButton = (
+    <button
+      class="btn btn-primary btn-lg h-auto min-h-13 w-full py-2 disabled:text-base-content/65"
+      disabled={connecting || !canConnect}
+      onClick={onConnect}
+    >
+      {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
+      Continue with Spotify
+    </button>
+  );
 
   return (
-    <div class="grid grid-cols-1 items-center gap-10 lg:min-h-[calc(100vh-12rem)] lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-16">
+    <div class="grid grid-cols-1 items-center gap-7 lg:min-h-[calc(100dvh-12rem)] lg:grid-cols-[minmax(0,1fr)_27rem] lg:gap-12">
       <HomeHero />
 
-      <div class="flex flex-col gap-4">
+      <div class="mx-auto flex w-full max-w-[27rem] min-w-0 flex-col gap-4">
         {joinCode && !ready && (
           <div class="flex items-center justify-between gap-3 rounded-box border border-primary/40 bg-primary/10 px-4 py-3">
             <span class="text-sm">Invited to lobby</span>
@@ -111,18 +121,21 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
         )}
 
         <section class="card bg-base-100 shadow-surface">
-          <div class="card-body gap-4 p-5 sm:p-6">
+          <div class="card-body gap-4 p-5 sm:gap-5 sm:p-8">
             {ready ? (
-              <div class="flex items-center gap-3">
-                <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
-                <div class="min-w-0 flex-1">
-                  <div class="text-sm text-base-content/70">Connected as</div>
-                  <div class="type-wide truncate text-lg">{session.profile.name}</div>
+              <>
+                <div class="flex items-center gap-3">
+                  <Avatar name={session.profile.name} src={session.profile.avatar} size="size-12" online />
+                  <div class="min-w-0 flex-1">
+                    <div class="text-sm text-base-content/70">Connected as</div>
+                    <div class="type-wide truncate text-lg">{session.profile.name}</div>
+                  </div>
+                  <span class="badge badge-success badge-soft badge-sm">
+                    <SpotifyLogo class="size-3.5" /> {appLabel(choice)}
+                  </span>
                 </div>
-                <span class="badge badge-success badge-soft badge-sm">
-                  <SpotifyLogo class="size-3.5" /> {appLabel(choice)}
-                </span>
-              </div>
+                {!joinCode && <PlayControls />}
+              </>
             ) : (
               <>
                 {session.status === 'notRegistered' && (
@@ -143,7 +156,7 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
                   </div>
                 )}
 
-                <StepTitle n={1}>How do you connect?</StepTitle>
+                <h2 class="type-display text-2xl min-[380px]:text-3xl">Connect Spotify</h2>
                 {editing ? (
                   <MethodPicker
                     method={method}
@@ -153,35 +166,32 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
                     access={access}
                     ownId={ownId}
                     onOwnId={setOwnId}
-                  />
+                  >
+                    {connectButton}
+                  </MethodPicker>
                 ) : (
-                  <div class="flex items-center justify-between gap-2 rounded-field bg-base-200 py-1.5 pr-1.5 pl-4 text-sm">
-                    <span>
-                      Using <b>{appLabel(choice)}</b>
-                    </span>
-                    <button class="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
-                      Change
-                    </button>
-                  </div>
+                  <>
+                    <div class="flex items-center justify-between gap-2 rounded-field bg-base-200 py-1.5 pr-1.5 pl-4 text-sm">
+                      <span>
+                        Using <b>{appLabel(choice)}</b>
+                      </span>
+                      <button class="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>
+                        Change
+                      </button>
+                    </div>
+                    {connectButton}
+                  </>
                 )}
-
-                <StepTitle n={2}>Connect</StepTitle>
-                <button class="btn btn-primary btn-lg" disabled={connecting || !canConnect} onClick={onConnect}>
-                  {connecting ? <span class="loading loading-spinner" /> : <SpotifyLogo class="size-6" />}
-                  {connectLabel}
-                </button>
-                <p class="-mt-1 text-center text-xs text-base-content/70">Requires Spotify Premium.</p>
+                <p class="-mt-2 text-center text-xs text-base-content/70">Requires Spotify Premium.</p>
               </>
             )}
           </div>
         </section>
 
-        {joinCode ? (
+        {joinCode && (
           <button class="btn btn-ghost btn-sm self-center" onClick={() => navigate('./')}>
             Not invited? Go to the start page
           </button>
-        ) : (
-          ready && <PlayCard />
         )}
       </div>
     </div>
@@ -191,29 +201,22 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
 /** The wordmark printed on a record sleeve. */
 function HomeHero() {
   return (
-    <div class="flex flex-col items-center gap-7 lg:items-start">
-      <SleeveStack size="clamp(13rem, 30vw, 22rem)" peek={0.42} fromPeek={0} class="-rotate-2">
-        <div class="flex h-full flex-col justify-end bg-primary p-[8%] text-primary-content">
-          <h1 class="type-display text-[calc(var(--s)*0.17)]">Ownd?</h1>
-        </div>
+    <div class="flex flex-col items-center gap-6 lg:gap-10">
+      <h1 class="sr-only">Side Eye</h1>
+      <SleeveStack size="var(--cover-size)" peek={0.57} fromPeek={0} class="home-record -rotate-5">
+        <HouseSleeve />
       </SleeveStack>
-      <p class="max-w-sm text-center text-lg text-base-content/70 lg:text-left">
-        Songs from everyone's Spotify library. Guess whose they are.
+      <p class="text-center text-base text-balance text-base-content/75 sm:text-lg">
+        <strong class="type-wide mb-1 block text-2xl text-base-content sm:text-3xl">
+          You saved <em class="text-primary">that?</em>
+        </strong>
+        Guess whose Spotify library each song came from.
       </p>
     </div>
   );
 }
 
-function StepTitle({ n, children }: { n: number; children: ComponentChildren }) {
-  return (
-    <h2 class="flex items-center gap-2.5 font-semibold">
-      <span class="type-wide grid size-6 place-items-center rounded-full border border-base-content/25 text-xs tabular-nums">{n}</span>
-      {children}
-    </h2>
-  );
-}
-
-function PlayCard() {
+function PlayControls() {
   const [code, setCode] = useState('');
   const join = (e: Event) => {
     e.preventDefault();
@@ -221,27 +224,25 @@ function PlayCard() {
     if (/^[A-Z0-9]{4,8}$/.test(c)) openLobby(c, false);
   };
   return (
-    <section class="card bg-base-100 shadow-surface">
-      <div class="card-body gap-4 p-5 sm:p-6">
-        <button class="btn btn-primary btn-lg" onClick={() => openLobby(randomLobbyCode(), true)}>
-          Create a new lobby
+    <>
+      <button class="btn btn-primary btn-lg" onClick={() => openLobby(randomLobbyCode(), true)}>
+        Create a new lobby
+      </button>
+      <div class="divider my-0 text-xs text-base-content/70">or join one</div>
+      <form onSubmit={join} class="join w-full">
+        <input
+          class="input input-lg join-item type-wide min-w-0 flex-1 tracking-[0.25em] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case"
+          placeholder="Lobby code"
+          aria-label="Lobby code"
+          maxLength={8}
+          value={code}
+          onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
+        />
+        <button class="btn btn-lg btn-neutral join-item" disabled={code.length < 4}>
+          Join
         </button>
-        <div class="divider my-0 text-xs text-base-content/70">or join one</div>
-        <form onSubmit={join} class="join w-full">
-          <input
-            class="input input-lg join-item type-wide min-w-0 flex-1 tracking-[0.25em] uppercase placeholder:font-normal placeholder:tracking-normal placeholder:normal-case"
-            placeholder="Lobby code"
-            aria-label="Lobby code"
-            maxLength={8}
-            value={code}
-            onInput={(e) => setCode(e.currentTarget.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))}
-          />
-          <button class="btn btn-lg btn-neutral join-item" disabled={code.length < 4}>
-            Join
-          </button>
-        </form>
-      </div>
-    </section>
+      </form>
+    </>
   );
 }
 
@@ -312,12 +313,13 @@ function useAccessRequest(onActive: (c: AppChoice) => void): AccessState {
 // ───────────────────────────── connection method ─────────────────────────────
 
 const METHODS: { id: Method; title: string }[] = [
+  { id: 'own', title: 'Use my own developer app' },
   { id: 'registered', title: "I've been added" },
   { id: 'request', title: 'Request access' },
-  { id: 'own', title: 'Own developer app' },
 ];
 
 function MethodPicker({
+  children,
   method,
   onMethod,
   choice,
@@ -326,6 +328,7 @@ function MethodPicker({
   ownId,
   onOwnId,
 }: {
+  children: ComponentChildren;
   method: Method;
   onMethod: (m: Method) => void;
   choice: AppChoice;
@@ -335,12 +338,13 @@ function MethodPicker({
   onOwnId: (id: string) => void;
 }) {
   return (
-    <div class="flex flex-col gap-2">
+    <fieldset class="divide-y divide-base-content/15 border-y border-base-content/15">
+      <legend class="sr-only">How do you connect?</legend>
       {METHODS.map((m) => {
         const active = method === m.id;
         return (
-          <div key={m.id} class={`rounded-box border transition-colors ${active ? 'border-primary/60 bg-primary/8' : 'border-base-300 hover:border-base-content/25'}`}>
-            <label class="flex cursor-pointer items-center gap-3 p-3">
+          <div key={m.id}>
+            <label class="flex cursor-pointer items-center gap-3 py-3 text-base hover:text-primary sm:py-4">
               <input
                 type="radio"
                 name="connect-method"
@@ -351,29 +355,30 @@ function MethodPicker({
               <span class="font-semibold">{m.title}</span>
             </label>
             {active && (
-              <div class="px-3 pb-3 pl-10">
+              <div class="flex flex-col gap-4 pb-4 sm:pl-8">
                 {m.id === 'registered' && <RegisteredApps choice={choice} onChoice={onChoice} />}
                 {m.id === 'request' && <RequestForm access={access} />}
                 {m.id === 'own' && <OwnAppSetup id={ownId} onId={onOwnId} />}
+                {m.id !== 'request' && children}
               </div>
             )}
           </div>
         );
       })}
-    </div>
+    </fieldset>
   );
 }
 
 function RegisteredApps({ choice, onChoice }: { choice: AppChoice; onChoice: (c: AppChoice) => void }) {
   return (
     <div class="text-sm">
-      <div class="join">
+      <div class="join w-full">
         {BUILT_IN_APPS.map((a) => (
           <input
             key={a.clientId}
             type="radio"
             name="builtin-app"
-            class="btn btn-sm join-item"
+            class="btn btn-sm join-item flex-1 checked:bg-primary checked:text-primary-content"
             aria-label={a.label}
             checked={choice.kind === 'builtin' && choice.clientId === a.clientId}
             onChange={() => onChoice({ kind: 'builtin', clientId: a.clientId })}
@@ -420,16 +425,17 @@ function RequestForm({ access }: { access: AccessState }) {
 
   return (
     <form class="flex flex-col gap-2 text-sm" onSubmit={submit}>
-      <input class="input input-sm w-full" placeholder="Your name" required maxLength={40} value={name} onInput={(e) => setName(e.currentTarget.value)} />
+      <input class="input input-sm w-full" aria-label="Your name" placeholder="Your name" required maxLength={40} value={name} onInput={(e) => setName(e.currentTarget.value)} />
       <input
         class="input input-sm w-full"
         type="email"
-        placeholder="E-mail of your Spotify account"
+        aria-label="Spotify account email"
+        placeholder="Spotify account email"
         required
         value={email}
         onInput={(e) => setEmail(e.currentTarget.value)}
       />
-      <button class="btn btn-primary btn-sm self-start" disabled={busy}>
+      <button class="btn btn-primary" disabled={busy}>
         {busy && <span class="loading loading-spinner loading-xs" />} Send request
       </button>
     </form>
@@ -440,37 +446,32 @@ function OwnAppSetup({ id, onId }: { id: string; onId: (id: string) => void }) {
   const valid = CLIENT_ID_RE.test(id);
   return (
     <div class="flex flex-col gap-3 text-sm">
-      <ol class="list-decimal space-y-1.5 pl-5">
+      <ol class="list-decimal space-y-2 pl-5">
         <li>
-          Open the{' '}
+          Create an app in the{' '}
           <a class="link link-primary" href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">
-            Spotify Developer Dashboard <IconExternal class="inline size-3" />
+            Spotify dashboard <IconExternal class="inline size-3" />
           </a>{' '}
-and log in.
+          and select <b>Web API</b>.
         </li>
         <li>
-<b>Create app</b> (any name and description).
-        </li>
-        <li>
-Add this <b>Redirect URI</b>:
-          <div class="join mt-1 w-full">
-            <input class="input input-sm join-item flex-1 font-mono text-xs" readOnly value={REDIRECT_URI} />
-            <CopyButton text={REDIRECT_URI} class="btn btn-sm join-item" />
+          Add this <b>Redirect URI</b> and save.
+          <div class="join mt-1.5 w-full">
+            <input class="input input-sm join-item min-w-0 flex-1 font-mono text-xs" readOnly aria-label="Redirect URI" value={REDIRECT_URI} />
+            <CopyButton text={REDIRECT_URI} label="Copy redirect URI" labelClass="sr-only" class="btn btn-sm join-item" />
           </div>
         </li>
-        <li>
-Tick <b>Web API</b> and <b>Save</b>.
-        </li>
-        <li>
-Paste the <b>Client ID</b> (not the secret):
-        </li>
+        <li>Paste the <b>Client ID</b> here. Keep the secret private.</li>
       </ol>
       <input
         class={`input input-sm w-full font-mono ${id && !valid ? 'input-error' : ''}`}
+        aria-label="Client ID"
+        aria-invalid={!!id && !valid}
         placeholder="Client ID"
         value={id}
         onInput={(e) => onId(e.currentTarget.value.trim())}
       />
+      {id && !valid && <p class="text-error">Check the Client ID. It should contain 32 characters (0–9 and a–f).</p>}
     </div>
   );
 }
