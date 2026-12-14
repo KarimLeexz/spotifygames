@@ -103,6 +103,11 @@ export interface LabelChoice {
 export const LABEL_HUE_COUNT = 10;
 export const LABEL_PATTERN_COUNT = 5;
 
+/** Default print in lobby join order. Neighbours are three hues apart. */
+export function defaultLabel(index: number): LabelChoice {
+  return { hue: (index * 3) % LABEL_HUE_COUNT, pattern: index % LABEL_PATTERN_COUNT };
+}
+
 export function isLabelChoice(x: unknown): x is LabelChoice {
   const l = x as LabelChoice;
   return (
@@ -197,6 +202,15 @@ export interface HighScore {
   name: string;
   score: number;
   at: number;
+  /** Print at game end. Scores from before cover art have no label. */
+  label?: LabelChoice;
+}
+
+/** Capture the print in lobby order, before filtering players or ranking scores. */
+export function scoreEntries(players: readonly Pick<PublicPlayer, 'name' | 'score' | 'label'>[], at: number): HighScore[] {
+  return players.flatMap(({ name, score, label }, index) =>
+    score > 0 ? [{ name, score, at, label: label ? { ...label } : defaultLabel(index) }] : [],
+  );
 }
 
 export const HIGHSCORE_SHOWN = 3;

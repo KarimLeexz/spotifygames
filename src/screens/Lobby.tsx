@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useRef, useState } from 'preact/hooks';
 import { isLabelChoice, type LabelChoice, type LobbyView, type TopTrack } from '../../shared/protocol';
 import { TopSongsDialog } from '../components/TopSongsDebug';
 import { navigate, openLobby } from '../app';
 import { ChatCard } from '../components/Chat';
+import { useCoverEditor } from '../components/PlayerCover';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, usePlayback } from '../components/Playback';
-import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
+import { FinishedPanel, HighScoreCard, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
 import { useLobbyBar } from '../components/LobbyBar';
 import { useToast } from '../components/ui';
 import { APP_URL } from '../env';
@@ -234,19 +235,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
     navigate('./');
   };
 
-  const panel = useMemo(() => {
-    if (!view || !me) return null;
-    switch (view.phase) {
-      case 'lobby':
-        return <LobbyPanel view={view} isHost={isHost} send={send} />;
-      case 'voting':
-        return <VotingPanel view={view} isHost={isHost} send={send} clockOffset={clockOffset} />;
-      case 'reveal':
-        return <RevealPanel view={view} isHost={isHost} send={send} />;
-      case 'finished':
-        return <FinishedPanel view={view} isHost={isHost} send={send} />;
-    }
-  }, [view, me, isHost, clockOffset]);
+  const { open: editCover, dialog: coverDialog } = useCoverEditor(view, chooseLabel, rename);
 
   const phaseLabel = !view
     ? undefined
@@ -271,6 +260,23 @@ export function LobbyScreen({ code, create, profile }: Props) {
       </div>
     );
   }
+
+  const players = (
+    <PlayerList
+      view={view}
+      isHost={isHost}
+      send={send}
+      onReloadLibrary={reloadLibrary}
+      onEditCover={editCover}
+      onRename={rename}
+      class="lg:min-h-0"
+      onShowTop={(p) => {
+        setTopView({ id: p.id });
+        send({ t: 'peek_top', id: p.id });
+      }}
+    />
+  );
+  const props = { view, isHost, send };
 
   // Said once per phase change, for screen readers; the screen itself shows it anyway.
   const announcement =
@@ -300,23 +306,14 @@ export function LobbyScreen({ code, create, profile }: Props) {
               </button>
             </div>
           )}
-          {panel}
+          {view.phase === 'lobby' && <LobbyPanel {...props}>{players}</LobbyPanel>}
+          {view.phase === 'voting' && <VotingPanel {...props} clockOffset={clockOffset} />}
+          {view.phase === 'reveal' && <RevealPanel {...props} />}
+          {view.phase === 'finished' && <FinishedPanel {...props} />}
         </section>
         {/* On desktop the column sticks and the chat takes what is left, so the playback card stays on screen. */}
         <aside class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-24 lg:h-[calc(100dvh-7.5rem)] lg:self-start">
-          <PlayerList
-            view={view}
-            isHost={isHost}
-            send={send}
-            onReloadLibrary={reloadLibrary}
-            onChooseLabel={chooseLabel}
-            onRename={rename}
-            class="lg:min-h-0"
-            onShowTop={(p) => {
-              setTopView({ id: p.id });
-              send({ t: 'peek_top', id: p.id });
-            }}
-          />
+          {view.phase === 'lobby' ? <HighScoreCard view={view} /> : players}
           <ChatCard
             chat={view.chat}
             you={view.you}
@@ -329,6 +326,7 @@ export function LobbyScreen({ code, create, profile }: Props) {
           />
         </aside>
       </div>
+      {coverDialog}
       {topView && view.phase === 'lobby' && view.players.some((p) => p.id === topView.id) && (
         <TopSongsDialog
           key={topView.id}

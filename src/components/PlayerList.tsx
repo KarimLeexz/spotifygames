@@ -1,65 +1,10 @@
-import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
-import { LABEL_PATTERN_COUNT, NAME_MAX_LEN, type ClientMsg, type LabelChoice, type LobbyView, type PublicPlayer } from '../../shared/protocol';
-import { Avatar, IconCheck, IconCrown, IconRefresh, IconSpeaker, IconSpeakerX, IconTrend, IconX, LABEL_HUES, useConfirm, usePlayerLabel } from './ui';
+import { NAME_MAX_LEN, type ClientMsg, type LobbyView, type PublicPlayer } from '../../shared/protocol';
+import { CoverAvatar, PlayerRecord } from './PlayerCover';
+import { playerLabel, IconEdit, IconCheck, IconCrown, IconRefresh, IconSpeaker, IconSpeakerX, IconTrend, IconX, useConfirm } from './ui';
 
-/** Your own avatar opens a small picker for your label's colour and, without a photo, its pattern. */
-function LabelPicker({ player, onChoose, children }: { player: PublicPlayer; onChoose: (l: LabelChoice) => void; children: ComponentChildren }) {
-  const current = usePlayerLabel(player.name);
-  const hue = Math.max(0, LABEL_HUES.indexOf(current.hue));
-  const photo = !!player.avatar;
-  const swatch = 'player-label size-8 rounded-full transition-transform hover:scale-110 aria-pressed:ring-2 aria-pressed:ring-base-content aria-pressed:ring-offset-2 aria-pressed:ring-offset-base-100';
-  return (
-    <div class="dropdown">
-      <div
-        tabIndex={0}
-        role="button"
-        aria-label="Choose your color"
-        title="Choose your color"
-        class="cursor-pointer rounded-full transition-transform hover:scale-105 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-primary"
-      >
-        {children}
-      </div>
-      <div tabIndex={0} class="dropdown-content z-30 mt-3 w-56 rounded-box border border-base-300 bg-base-100 p-4 shadow-xl">
-        <p class="mb-2 text-sm font-medium">Your color</p>
-        <div class="grid grid-cols-5 gap-2.5">
-          {LABEL_HUES.map((h, i) => (
-            <button
-              key={h}
-              type="button"
-              class={`${swatch} ${photo ? '' : `pat-${current.pattern}`}`}
-              style={`--pl-h:${h}`}
-              aria-label={`Color ${i + 1}`}
-              aria-pressed={i === hue}
-              onClick={() => onChoose({ hue: i, pattern: current.pattern })}
-            />
-          ))}
-        </div>
-        {!photo && (
-          <>
-            <p class="mt-4 mb-2 text-sm font-medium">Pattern</p>
-            <div class="grid grid-cols-5 gap-2.5">
-              {Array.from({ length: LABEL_PATTERN_COUNT }, (_, n) => (
-                <button
-                  key={n}
-                  type="button"
-                  class={`${swatch} pat-${n}`}
-                  style={`--pl-h:${current.hue}`}
-                  aria-label={`Pattern ${n + 1}`}
-                  aria-pressed={n === current.pattern}
-                  onClick={() => onChoose({ hue, pattern: n })}
-                />
-              ))}
-            </div>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-/** Your own name: click to edit, Enter saves, Escape cancels. */
-function OwnName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
+/** Keep inline renaming available during a game, when covers are locked. */
+function InGameName({ name, onRename }: { name: string; onRename: (name: string) => void }) {
   const [editing, setEditing] = useState(false);
   if (!editing)
     return (
@@ -125,8 +70,8 @@ interface Props {
   send: (msg: ClientMsg) => boolean;
   /** Fetch your own library from Spotify again (bypassing the browser cache). */
   onReloadLibrary?: () => void;
-  /** Pick your own label colour and pattern (lobby only). */
-  onChooseLabel?: (label: LabelChoice) => void;
+  /** Edit your display name and cover in the lobby. */
+  onEditCover?: (target: 'cover' | 'name') => void;
   /** Open a player's top songs. */
   onShowTop?: (p: PublicPlayer) => void;
   /** Change your own name. */
@@ -166,7 +111,7 @@ function statusLine(p: PublicPlayer, view: LobbyView): { text: string; cls?: str
   }
 }
 
-export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel, onShowTop, onRename, class: cls = '' }: Props) {
+export function PlayerList({ view, isHost, send, onReloadLibrary, onEditCover, onShowTop, onRename, class: cls = '' }: Props) {
   const inGame = view.phase !== 'lobby';
   const players = inGame ? [...view.players].sort((a, b) => b.score - a.score) : view.players;
   const [confirmDialog, confirm] = useConfirm();
@@ -183,45 +128,66 @@ export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel,
   };
 
   return (
-    <section class={`card bg-base-100 shadow-surface ${cls}`}>
-      <div class="card-body min-h-0 gap-2 p-4">
-        <div class="flex items-center justify-between">
+    <section class={`card bg-base-100 shadow-surface ${inGame ? '' : 'lobby-players'} ${cls}`}>
+      <div class={`card-body min-h-0 gap-2 p-4 ${inGame ? '' : 'pb-2 sm:px-6 sm:pt-5'}`}>
+        <div class="flex items-center gap-3">
           <h2 class="type-wide text-lg">Players</h2>
-          <span class="flex items-center gap-1.5 text-xs text-base-content/70">
+          <span class={`flex items-center gap-1.5 text-xs text-base-content/70 ${inGame ? 'ml-auto' : ''}`}>
             <span class="status status-success" /> {online} online
           </span>
         </div>
-        <ul class="-mx-2 flex min-h-0 flex-col divide-y divide-base-content/5 overflow-y-auto">
-          {players.map((p) => {
+        <ul class={inGame ? '-mx-2 flex min-h-0 flex-col divide-y divide-base-content/5 overflow-y-auto' : 'lobby-roster'}>
+          {players.map((p, index) => {
             const s = statusLine(p, view);
             const host = p.id === view.hostId;
             const you = p.id === view.you;
+            const rateLimited = p.stage?.startsWith('Spotify rate limit');
             const busyLoading = (p.library === 'loading' || p.library === 'uploading') && p.total > 0 && p.connected && !inGame;
+            const art = inGame ? (
+              <CoverAvatar player={p} size="size-9" />
+            ) : (
+              <PlayerRecord player={p} index={index} label={playerLabel(p.name, view.players)} />
+            );
             return (
-              <li key={p.id} class={`group flex items-center gap-3 rounded-box px-2 py-1.5 ${you ? 'border-transparent bg-base-200' : ''}`}>
-                <div class="indicator shrink-0">
+              <li key={p.id} class={`group flex min-w-0 items-center ${inGame
+                ? `gap-3 rounded-box px-2 py-1.5 ${you ? 'border-transparent bg-base-200' : ''}`
+                : 'gap-2'}`}>
+                <div class={`indicator shrink-0 ${!inGame ? 'mr-2' : ''} ${!p.connected ? 'opacity-55' : ''}`}>
+                  {inGame && (
+                    <span class={`indicator-item status size-2 ring-2 ring-base-100 ${p.connected ? 'status-success' : 'status-neutral'}`} />
+                  )}
                   {host && (
                     <span class="indicator-item indicator-start tooltip tooltip-right" data-tip="Host">
                       <span class="badge badge-secondary badge-xs px-0.5">
-                        <IconCrown class="size-3" />
+                        <IconCrown class="size-3" /><span class="sr-only">Host</span>
                       </span>
                     </span>
                   )}
-                  {you && onChooseLabel && !inGame ? (
-                    <LabelPicker player={p} onChoose={onChooseLabel}>
-                      <Avatar name={p.name} src={p.avatar} online={p.connected} dim={!p.connected} />
-                    </LabelPicker>
-                  ) : (
-                    <Avatar name={p.name} src={p.avatar} online={p.connected} dim={!p.connected} />
-                  )}
+                  {you && onEditCover && !inGame ? (
+                    <button type="button" class="grid cursor-pointer rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4" aria-label="Edit your cover" title="Edit your cover" aria-haspopup="dialog" onClick={() => onEditCover('cover')}>
+                      {art}
+                    </button>
+                  ) : art}
                 </div>
                 <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-1 font-medium">
-                    {you && onRename ? <OwnName name={p.name} onRename={onRename} /> : <span class="truncate">{p.name}</span>}
+                  <div class="flex items-center gap-1.5 font-medium">
+                    {!inGame && <span class={`status size-1.5 shrink-0 ${p.connected ? 'status-success' : 'status-neutral'}`} />}
+                    {you && !inGame && onEditCover ? (
+                      <button
+                        type="button"
+                        class="inline-flex min-w-0 cursor-pointer items-center gap-1.5 rounded-sm text-left hover:text-primary focus-visible:outline-2 focus-visible:outline-primary"
+                        aria-haspopup="dialog"
+                        title="Edit your name and cover"
+                        onClick={() => onEditCover('name')}
+                      >
+                        <span class="truncate">{p.name}</span>
+                        <IconEdit class="size-3.5 shrink-0 text-primary" />
+                      </button>
+                    ) : you && onRename ? <InGameName name={p.name} onRename={onRename} /> : <span title={p.name} class="truncate">{p.name}</span>}
                     {you && <span class="text-xs font-normal text-base-content/70">(you)</span>}
                   </div>
                   <div class={`flex items-center gap-1 text-xs ${s.cls ?? 'text-base-content/70'}`}>
-                    {s.busy && <span class="loading loading-dots loading-xs" />}
+                    {s.busy && !busyLoading && <span class="loading loading-dots loading-xs" />}
                     {s.ok && <IconCheck class="size-3.5" />}
                     <span class="truncate" title={s.text}>
                       {s.text}
@@ -229,38 +195,40 @@ export function PlayerList({ view, isHost, send, onReloadLibrary, onChooseLabel,
                   </div>
                   {busyLoading && <progress class="progress progress-primary mt-1.5 h-1" value={p.loaded} max={p.total} />}
                   {p.library === 'loading' && p.connected && !inGame && p.stage && (
-                    <div class={`truncate text-xs ${p.stage.startsWith('Spotify rate limit') ? 'text-warning' : 'text-base-content/70'}`} title={p.stage}>
+                    <div class={`text-xs ${rateLimited ? 'text-balance text-warning' : 'truncate text-base-content/70'}`} title={p.stage}>
                       {p.stage}
                     </div>
                   )}
                 </div>
-                <AudioMark p={p} />
-                {inGame && <span class="type-wide min-w-8 text-right text-lg tabular-nums">{p.score}</span>}
-                {onReloadLibrary && you && !inGame && (p.library === 'ready' || p.library === 'error') && (
-                  <div class="tooltip tooltip-left" data-tip="Reload from Spotify">
-                    <button class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100" aria-label="Reload library from Spotify" onClick={onReloadLibrary}>
-                      <IconRefresh class="size-4" />
-                    </button>
-                  </div>
-                )}
-                {onShowTop && !inGame && p.library === 'ready' && (
-                  <div class="tooltip tooltip-left" data-tip={`Top songs of ${p.name}`}>
-                    <button
-                      class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100"
-                      aria-label={`Top songs of ${p.name}`}
-                      onClick={() => onShowTop(p)}
-                    >
-                      <IconTrend class="size-4" />
-                    </button>
-                  </div>
-                )}
-                {isHost && !you && (
-                  <div class="tooltip tooltip-left" data-tip={`Kick ${p.name}`}>
-                    <button class="btn btn-ghost btn-xs btn-circle opacity-0 group-hover:opacity-60 hover:opacity-100 focus-visible:opacity-100" aria-label={`Kick ${p.name}`} onClick={() => void kick(p)}>
-                      <IconX class="size-4" />
-                    </button>
-                  </div>
-                )}
+                <div class={inGame ? 'contents' : 'flex shrink-0 flex-col items-center gap-1'}>
+                  <AudioMark p={p} />
+                  {inGame && <span class="type-wide min-w-8 text-right text-lg tabular-nums">{p.score}</span>}
+                  {onReloadLibrary && you && !inGame && (p.library === 'ready' || p.library === 'error') && (
+                    <div class="tooltip tooltip-left" data-tip="Reload from Spotify">
+                      <button class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100" aria-label="Reload library from Spotify" onClick={onReloadLibrary}>
+                        <IconRefresh class="size-4" />
+                      </button>
+                    </div>
+                  )}
+                  {onShowTop && !inGame && p.library === 'ready' && (
+                    <div class="tooltip tooltip-left" data-tip={`Top songs of ${p.name}`}>
+                      <button
+                        class="btn btn-ghost btn-xs btn-circle opacity-50 hover:opacity-100"
+                        aria-label={`Top songs of ${p.name}`}
+                        onClick={() => onShowTop(p)}
+                      >
+                        <IconTrend class="size-4" />
+                      </button>
+                    </div>
+                  )}
+                  {isHost && !you && (
+                    <div class="tooltip tooltip-left" data-tip={`Kick ${p.name}`}>
+                      <button class={`btn btn-ghost btn-xs btn-circle group-hover:opacity-80 hover:opacity-100 focus-visible:opacity-100 ${inGame ? 'opacity-0' : 'opacity-50'}`} aria-label={`Kick ${p.name}`} onClick={() => void kick(p)}>
+                        <IconX class="size-4" />
+                      </button>
+                    </div>
+                  )}
+                </div>
               </li>
             );
           })}

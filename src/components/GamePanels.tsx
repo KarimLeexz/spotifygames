@@ -10,9 +10,9 @@ import {
   type TrackInfo,
   type UnguessedSong,
 } from '../../shared/protocol';
+import { CoverAvatar, PickRecord, PlayerCover } from './PlayerCover';
 import { spotify } from '../spotify/api';
 import {
-  Avatar,
   IconCheck,
   IconDisc,
   IconHeart,
@@ -25,6 +25,7 @@ import {
   IconX,
   PlayerOrderContext,
   playerLabel,
+  printLabel,
   SleeveStack,
   type PlayerLabel,
   useConfirm,
@@ -226,7 +227,7 @@ function SourceToggles({ view, onChange }: { view: LobbyView; onChange: (sources
   );
 }
 
-export function LobbyPanel({ view, isHost, send }: PanelProps) {
+export function LobbyPanel({ view, isHost, send, children }: PanelProps & { children: ComponentChildren }) {
   const roster = useContext(PlayerOrderContext);
   const ready = view.players.filter((p) => p.library === 'ready');
   const loading = view.players.filter((p) => p.library === 'loading' || p.library === 'uploading' || p.library === 'none');
@@ -236,7 +237,7 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
   return (
     <div class="flex flex-col gap-6">
       <section class={SURFACE}>
-        <div class="card-body gap-5 p-5 sm:flex-row sm:items-center sm:p-7">
+        <div class="card-body gap-5 p-5 sm:flex-row sm:items-center sm:px-7">
           <div class="flex min-w-0 flex-1 items-center gap-6">
             <div class="hidden xl:block">
               <SleeveStack
@@ -291,7 +292,7 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
         </div>
       </section>
 
-      <HighScoreCard view={view} />
+      {children}
 
       <TasteCard view={view} />
 
@@ -301,28 +302,23 @@ export function LobbyPanel({ view, isHost, send }: PanelProps) {
 }
 
 /** Best final scores of all games ever played, on any lobby. */
-function HighScoreCard({ view }: { view: LobbyView }) {
+export function HighScoreCard({ view }: { view: LobbyView }) {
   const list = view.highscores ?? [];
   if (!list.length) return null;
   const day = (at: number) => new Date(at).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   return (
     <section class={SURFACE}>
-      <div class="card-body gap-4 p-5 sm:p-7">
-        <h2 class="type-wide text-xl">High scores</h2>
-        <ol class="grid divide-y divide-base-content/10 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <div class="card-body gap-2 p-4">
+        <h2 class="type-wide text-lg">High scores</h2>
+        <ol class="divide-y divide-base-content/10">
           {list.map((h, i) => (
-            <li
-              key={`${h.at}-${h.name}-${i}`}
-              class="flex min-w-0 items-center gap-2 py-3 first:pt-0 last:pb-0 sm:px-3 sm:py-0 sm:first:pl-0 sm:last:pr-0 xl:gap-3 xl:px-5"
-            >
-              <span
-                class={`rank-record type-wide grid size-8 shrink-0 place-items-center rounded-full text-xs xl:size-10 ${
-                  i === 0 ? 'bg-primary text-primary-content' : 'bg-base-300 text-base-content'
-                }`}
-                aria-label={`Place ${i + 1}`}
-              >
-                {i + 1}
-              </span>
+            <li key={`${h.at}-${h.name}-${i}`} class="flex items-center gap-3 py-2 last:pb-0">
+              <div class="relative ml-1 size-11 shrink-0 -rotate-3" aria-hidden="true">
+                <PlayerCover name={h.name} label={h.label ? printLabel(h.label) : playerLabel(h.name)} />
+                <span class={`type-wide absolute -bottom-1 -left-1.5 grid size-5 place-items-center rounded-full text-xs ring-2 ring-base-100 ${
+                  i === 0 ? 'bg-primary text-primary-content' : 'bg-neutral text-neutral-content'
+                }`}>{i + 1}</span>
+              </div>
               <div class="min-w-0 flex-1">
                 <div class="truncate font-medium" title={h.name}>
                   {h.name}
@@ -365,7 +361,7 @@ function TasteCard({ view }: { view: LobbyView }) {
                 {players.map((p) => (
                   <th key={p.id} class="text-center" title={p.name}>
                     <div class="flex justify-center">
-                      <Avatar name={p.name} src={p.avatar} size="size-8" />
+                      <CoverAvatar player={p} size="size-8" />
                     </div>
                   </th>
                 ))}
@@ -376,7 +372,7 @@ function TasteCard({ view }: { view: LobbyView }) {
                 <tr key={row.id}>
                   <th class="pl-0">
                     <div class="flex items-center gap-2">
-                      <Avatar name={row.name} src={row.avatar} size="size-8" />
+                      <CoverAvatar player={row} size="size-8" />
                       <span class="max-w-32 truncate font-medium">{row.name}</span>
                     </div>
                   </th>
@@ -561,19 +557,17 @@ function Timer({ left, total }: { left: number; total: number }) {
   );
 }
 
-function LockedAvatars({ players }: { players: PublicPlayer[] }) {
+function LockedCovers({ players }: { players: PublicPlayer[] }) {
   if (!players.length) return null;
   const shown = players.slice(0, 6);
   return (
-    <div class="avatar-group -space-x-3">
+    <div class="flex -space-x-1.5">
       {shown.map((p) => (
-        <Avatar key={p.id} name={p.name} src={p.avatar} size="size-7" />
+        <CoverAvatar key={p.id} player={p} size="size-6 rounded-sm ring-2 ring-base-100" />
       ))}
       {players.length > shown.length && (
-        <div class="avatar avatar-placeholder">
-          <div class="size-7 rounded-full bg-neutral text-neutral-content">
-            <span class="text-xs">+{players.length - shown.length}</span>
-          </div>
+        <div class="relative grid size-6 place-items-center rounded-sm bg-neutral text-xs text-neutral-content ring-2 ring-base-100">
+          +{players.length - shown.length}
         </div>
       )}
     </div>
@@ -646,7 +640,7 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
             return (
               <button
                 key={p.id}
-                class={`btn h-auto min-h-14 min-w-0 justify-start gap-3 rounded-box py-1 pr-3 pl-2 ${
+                class={`btn relative h-auto min-h-14 min-w-0 justify-start gap-2 rounded-box py-1 pr-3 pl-2.5 ${
                   on ? 'btn-primary' : 'border-base-300 bg-base-200/65 hover:border-primary/70'
                 } ${r.myLocked ? 'pointer-events-none' : ''} ${r.myLocked && !on ? 'opacity-50' : ''} ${!p.connected ? 'opacity-75' : ''}`}
                 aria-disabled={r.myLocked}
@@ -654,9 +648,9 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
                 aria-pressed={on}
                 title={p.name}
               >
-                <Avatar name={p.name} src={p.avatar} size="size-9" />
-                <span class="truncate text-base">{p.name}</span>
-                {on && <IconCheck class="ml-auto size-5 shrink-0 rounded-full bg-primary-content p-0.5 text-primary" />}
+                <PickRecord player={p} selected={on} />
+                <span class={`line-clamp-2 min-w-0 text-left leading-tight wrap-anywhere whitespace-normal ${p.name.length > 12 ? 'text-sm' : 'text-base'}`}>{p.name}</span>
+                {on && <IconCheck class="absolute bottom-1 left-1 z-10 size-4 rounded-full bg-primary-content p-0.5 text-primary ring-2 ring-primary" />}
               </button>
             );
           })}
@@ -676,7 +670,7 @@ export function VotingPanel({ view, isHost, send, clockOffset }: PanelProps & { 
           )}
         </button>
         <div class="flex items-center gap-2 text-sm text-base-content/70">
-          <LockedAvatars players={locked} />
+          <LockedCovers players={locked} />
           <span class="tabular-nums">
             {lockedOnline} / {connected.length} locked in
           </span>
@@ -754,7 +748,7 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
               const p = view.players.find((x) => x.id === o.id);
               return (
                 <li key={o.id} class="flex min-w-0 items-center gap-3">
-                  <Avatar name={p?.name ?? '?'} src={p?.avatar} size="size-10" />
+                  {p && <PickRecord player={p} selected />}
                   <div class="min-w-0 flex-1">
                     <p class="type-wide truncate">{playerName(view, o.id)}</p>
                     <SourceLine sources={o.sources} />
@@ -771,28 +765,28 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
       <section>
         <h3 class="type-wide mb-1 text-xl">Votes</h3>
         <div class="-mx-1.5 overflow-x-auto px-1.5">
-          <table class="table table-sm">
-            <thead class="text-base-content/80">
+          <table class="table table-sm max-sm:block">
+            <thead class="text-base-content/80 max-sm:sr-only">
               <tr class="border-base-content/10">
                 <th class="pl-0">Player</th>
                 <th>Guessed</th>
                 <th class="pr-0 text-right">Points</th>
               </tr>
             </thead>
-            <tbody>
+            <tbody class="max-sm:block">
               {voters.map(({ p, picks, delta }) => (
-                <tr key={p.id} class="border-base-content/10">
-                  <td class="pl-0">
+                <tr key={p.id} class="border-base-content/10 max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:py-2">
+                  <td class="pl-0 max-sm:py-1">
                     <div class="flex items-center gap-2 font-medium">
-                      <Avatar name={p.name} src={p.avatar} size="size-7" />
-                      <span class="max-w-44 truncate">{p.name}</span>
+                      <CoverAvatar player={p} size="size-8" />
+                      <span class="truncate sm:max-w-44" title={p.name}>{p.name}</span>
                     </div>
                   </td>
-                  <td>
+                  <td class="max-sm:col-span-2 max-sm:row-start-2 max-sm:py-1 max-sm:pr-0 max-sm:pl-10">
                     {picks.length ? (
                       <div class="flex flex-wrap gap-1">
                         {picks.map((id) => (
-                          <span key={id} class={`badge badge-soft badge-sm ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
+                          <span key={id} class={`badge badge-soft badge-sm h-auto min-h-5 max-w-full wrap-anywhere ${owners.has(id) ? 'badge-success' : 'badge-error'}`}>
                             {owners.has(id) ? <IconCheck class="size-3" /> : <IconX class="size-3" />}
                             {playerName(view, id)}
                           </span>
@@ -802,7 +796,7 @@ export function RevealPanel({ view, isHost, send }: PanelProps) {
                       <span class="text-base-content/75">no vote</span>
                     )}
                   </td>
-                  <td class="pr-0 text-right">
+                  <td class="pr-0 text-right max-sm:col-start-2 max-sm:row-start-1 max-sm:py-1">
                     <Delta value={delta} />
                   </td>
                 </tr>
@@ -977,7 +971,7 @@ function LevelMeter({ ranking, winners, onDone }: { ranking: PublicPlayer[]; win
       <ul class="meter-names" aria-hidden="true">
         {ranking.map((p) => (
           <li key={p.id} class="flex flex-col items-center gap-1.5 text-center" title={`${p.name}: ${p.score}`}>
-            <Avatar name={p.name} src={p.avatar} size={avatar} />
+            <CoverAvatar player={p} size={avatar} />
             {n <= 10 && <span class={`w-full truncate text-xs ${winners.has(p.id) ? 'font-bold' : ''}`}>{p.name}</span>}
           </li>
         ))}
@@ -1008,7 +1002,7 @@ function UnguessedSleeve({ song, view }: { song: UnguessedSong; view: LobbyView 
       <div class="flex items-center gap-2" aria-label={`Saved by ${owners.map((p) => p.name).join(', ')}`}>
         <div class="flex -space-x-2">
           {owners.map((p) => (
-            <Avatar key={p.id} name={p.name} src={p.avatar} size="size-7" />
+            <CoverAvatar key={p.id} player={p} />
           ))}
         </div>
         <span class="truncate text-sm" aria-hidden="true">

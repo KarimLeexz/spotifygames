@@ -1,9 +1,9 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
 import { useCallback, useContext, useRef, useState } from 'preact/hooks';
-import { LABEL_PATTERN_COUNT, type LabelChoice } from '../../shared/protocol';
+import { defaultLabel, LABEL_PATTERN_COUNT, type LabelChoice } from '../../shared/protocol';
 import { applyMode, currentMode, type Mode } from '../theme';
-import eyes from '../side-eye.svg';
+import eyes from '../side-eye.svg?no-inline';
 
 // ───────────────────────────── icons ─────────────────────────────
 
@@ -59,6 +59,7 @@ export const IconSettings = svg(
   </>,
 );
 export const IconPlay = svg('M6 3l14 9-14 9V3Z');
+export const IconEdit = svg('M14 5l5 5M3 21l5-1L21 7a2 2 0 0 0 0-3l-1-1a2 2 0 0 0-3 0L4 16Z');
 export const IconHeart = svg('M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z');
 export const IconDisc = svg(
   <>
@@ -80,7 +81,7 @@ export function SideEyeMark({ class: cls = 'w-11' }: IconProps) {
 }
 
 /** The house sleeve doubles as artwork for tracks without a cover. */
-export function HouseSleeve() {
+export function HouseSleeve({ children }: { children?: ComponentChildren }) {
   return (
     <div class="house-sleeve" aria-hidden="true">
       <svg viewBox="0 0 360 360" fill="currentColor">
@@ -99,7 +100,9 @@ export function HouseSleeve() {
         </g>
         <text class="type-display" x="53" y="321" font-size="82" textLength="317" lengthAdjust="spacingAndGlyphs" transform="skewX(-6)">Side Eye</text>
       </svg>
-      <SideEyeMark class="absolute top-[15%] left-[14%] w-[72%] -rotate-6" />
+      <div class="absolute top-[15%] left-[14%] w-[72%] -rotate-6">
+        {children ?? <SideEyeMark class="w-full" />}
+      </div>
     </div>
   );
 }
@@ -114,6 +117,7 @@ export function SleeveStack({
   fromPeek,
   spinning,
   owners,
+  labelPhoto,
   children,
   class: cls = '',
 }: {
@@ -123,6 +127,7 @@ export function SleeveStack({
   spinning?: boolean;
   /** Labels of the song's owners: the record's label turns into theirs (split when several). */
   owners?: PlayerLabel[];
+  labelPhoto?: string;
   children: ComponentChildren;
   class?: string;
 }) {
@@ -141,6 +146,16 @@ export function SleeveStack({
     <div class={`sleeve-stack ${cls}`} style={{ '--s': size, '--peek': String(peek), '--from-peek': String(fromPeek ?? peek) }}>
       <div class={`vinyl ${spinning ? 'is-spinning' : ''} ${fromPeek !== undefined ? 'slide' : ''}`} aria-hidden="true">
         <div class={labelClass} style={labelStyle} />
+        {labelPhoto && (
+          <img
+            key={labelPhoto}
+            class="vinyl-photo"
+            src={labelPhoto}
+            alt=""
+            referrerPolicy="no-referrer"
+            onError={(e) => { e.currentTarget.hidden = true; }}
+          />
+        )}
       </div>
       <div class="sleeve">{children}</div>
     </div>
@@ -171,6 +186,11 @@ export function ThemeToggle() {
 
 // ───────────────────────────── avatar ─────────────────────────────
 
+export function playerInitials(name: string) {
+  const letters = name.split(/\s+/).map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? '').join('');
+  return Array.from(letters.toUpperCase()).slice(0, 2).join('') || '?';
+}
+
 export function Avatar({
   name,
   src,
@@ -186,12 +206,6 @@ export function Avatar({
   online?: boolean;
 }) {
   const [broken, setBroken] = useState(false);
-  const initials = name
-    .split(/\s+/)
-    .map((w) => w.match(/[\p{L}\p{N}]/u)?.[0] ?? '')
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
   const photo = src && !broken;
   const label = usePlayerLabel(name);
   return (
@@ -203,7 +217,7 @@ export function Avatar({
         {photo ? (
           <img src={src} alt="" referrerpolicy="no-referrer" onError={() => setBroken(true)} />
         ) : (
-          <span class="player-initials">{initials || '?'}</span>
+          <span class="player-initials">{playerInitials(name)}</span>
         )}
       </div>
     </div>
@@ -227,12 +241,13 @@ export function usePlayerLabel(name: string): PlayerLabel {
   return playerLabel(name, useContext(PlayerOrderContext));
 }
 
+export function printLabel(choice: LabelChoice): PlayerLabel {
+  return { hue: LABEL_HUES[choice.hue], pattern: choice.pattern };
+}
+
 export function playerLabel(name: string, roster: readonly RosterEntry[] = []): PlayerLabel {
   const i = roster.findIndex((r) => r.name === name);
-  const chosen = roster[i]?.label;
-  if (chosen) return { hue: LABEL_HUES[chosen.hue], pattern: chosen.pattern };
-  // 3 is coprime to 10: neighbours in the list get far-apart hues, and the first 10 players all differ
-  if (i >= 0) return { hue: LABEL_HUES[(i * 3) % LABEL_HUES.length], pattern: i % LABEL_PATTERNS };
+  if (i >= 0) return printLabel(roster[i].label ?? defaultLabel(i));
   let h = 2166136261;
   for (const ch of name.toLowerCase()) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619);
   h >>>= 0;

@@ -3,6 +3,7 @@ import { MAX_PLAYERS, MAX_TRACKS_PER_PLAYER } from '../../shared/config';
 import {
   AUDIO_STATUSES,
   DEFAULT_SETTINGS,
+  scoreEntries,
   isLabelChoice,
   type TasteOverlap,
   kindOfSource,
@@ -217,8 +218,7 @@ export class Lobby extends DurableObject<Env> {
 
   /** Every player's final score counts, so one game can fill several places. */
   private async submitHighscores() {
-    const at = Date.now();
-    const list = [...this.players.values()].filter((p) => p.score > 0).map((p) => ({ name: p.name, score: p.score, at }));
+    const list = scoreEntries(this.playersInOrder(), Date.now());
     if (!list.length || this.roundsPlayed === 0) return;
     try {
       this.setHighscores(await this.registry.addScores(list));
@@ -1036,6 +1036,10 @@ export class Lobby extends DurableObject<Env> {
 
   // ───────────────────────────── output ─────────────────────────────
 
+  private playersInOrder() {
+    return [...this.players.values()].sort((a, b) => a.joinedAt - b.joinedAt);
+  }
+
   private view(forId: string): LobbyView {
     const r = this.round;
     return {
@@ -1044,8 +1048,7 @@ export class Lobby extends DurableObject<Env> {
       settings: this.settings,
       hostId: this.hostId,
       you: forId,
-      players: [...this.players.values()]
-        .sort((a, b) => a.joinedAt - b.joinedAt)
+      players: this.playersInOrder()
         .map((p) => ({
           id: p.id,
           name: p.name,

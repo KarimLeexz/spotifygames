@@ -5,8 +5,9 @@
 import { useState } from 'preact/hooks';
 import type { ChatEntry, LabelChoice, LobbyView, PublicPlayer } from '../../shared/protocol';
 import { DEFAULT_SETTINGS } from '../../shared/protocol';
-import { FinishedPanel, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
+import { FinishedPanel, HighScoreCard, LobbyPanel, RevealPanel, VotingPanel } from '../components/GamePanels';
 import { ChatCard } from '../components/Chat';
+import { useCoverEditor } from '../components/PlayerCover';
 import { PlayerList } from '../components/PlayerList';
 import { PlaybackCard, type Playback } from '../components/Playback';
 import { HomeScreen } from '../screens/Home';
@@ -67,8 +68,8 @@ function buildViews(n: number): Record<string, LobbyView> {
       highscores: new URLSearchParams(location.search).has('nohs')
         ? []
         : [
-            { name: 'Anna', score: 47, at: Date.now() - 3 * 86_400_000 },
-            { name: 'Maximilian Schneider-Weber', score: 41, at: Date.now() - 86_400_000 },
+            { name: 'Anna', score: 47, label: { hue: 6, pattern: 2 }, at: Date.now() - 3 * 86_400_000 },
+            { name: 'Maximilian Schneider-Weber', score: 41, label: { hue: 5, pattern: 0 }, at: Date.now() - 86_400_000 },
             { name: 'Anna', score: 38, at: Date.now() - 9 * 86_400_000 },
           ],
     },
@@ -179,20 +180,23 @@ function LobbyPreview({ name }: { name: string }) {
       p.id === base.you ? { ...p, name: myName ?? p.name, label: mine ?? p.label, avatar: noPhoto ? undefined : p.avatar } : p,
     ),
   };
+  const { open: editCover, dialog: coverDialog } = useCoverEditor(view, setMine, setMyName, new URLSearchParams(location.search).has('cover'));
   // `&guest` shows the screen as a player who is not the host
   const props = { view, isHost: !new URLSearchParams(location.search).has('guest'), send: () => true };
+  const players = <PlayerList {...props} onEditCover={editCover} onRename={setMyName} class="lg:min-h-0" />;
   useLobbyBar({ code: view.code, inviteUrl: '#', phaseLabel: view.phase === 'lobby' ? 'Waiting room' : view.phase === 'finished' ? 'Game over' : 'Round 5 / 20', conn: new URLSearchParams(location.search).has('offline') ? 'offline' : 'open', inGame: view.phase === 'voting' || view.phase === 'reveal', players: view.players.map((p) => ({ name: p.name, label: p.label })), onLeave: () => {}, onRetry: () => {} });
   return (
     <div class="flex flex-col gap-6">
+      {coverDialog}
       <div class="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <section class="min-w-0">
-          {view.phase === 'lobby' && <LobbyPanel {...props} />}
+          {view.phase === 'lobby' && <LobbyPanel {...props}>{players}</LobbyPanel>}
           {view.phase === 'voting' && <VotingPanel {...props} clockOffset={0} />}
           {view.phase === 'reveal' && <RevealPanel {...props} />}
           {view.phase === 'finished' && <FinishedPanel {...props} />}
         </section>
         <aside class="flex min-w-0 flex-col gap-3 lg:sticky lg:top-24 lg:h-[calc(100dvh-7.5rem)] lg:self-start">
-          <PlayerList {...props} onChooseLabel={setMine} onRename={setMyName} class="lg:min-h-0" />
+          {view.phase === 'lobby' ? <HighScoreCard view={view} /> : players}
           <ChatCard
             chat={view.chat}
             you={view.you}

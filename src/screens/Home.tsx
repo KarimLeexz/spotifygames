@@ -1,5 +1,6 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import eyes from '../side-eye.svg?no-inline';
 import { BUILT_IN_APPS } from '../../shared/config';
 import type { AccessStatus } from '../../shared/protocol';
 import { navigate, openLobby, type Session } from '../app';
@@ -198,14 +199,98 @@ export function HomeScreen({ session, joinCode, onSessionChange }: Props) {
   );
 }
 
-/** The wordmark printed on a record sleeve. */
+/** Keep pointer updates local to the artwork, without re-rendering the login form. */
+function WatchingEyes() {
+  const ref = useRef<SVGSVGElement>(null);
+  useEffect(() => {
+    const face = ref.current!;
+    const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+    let visible = false;
+    let blinkTimer: number;
+    let frame = 0;
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      face.style.removeProperty('--gaze');
+    };
+    const follow = ({ clientX, clientY, pointerType }: PointerEvent) => {
+      if (pointerType === 'touch') return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const rect = face.getBoundingClientRect();
+        const x = clientX - rect.left - rect.width / 2;
+        const y = clientY - rect.top - rect.height / 2;
+        const distance = Math.max(rect.width * 0.8, Math.hypot(x, y));
+        face.style.setProperty('--gaze', `translate(${13 * x / distance}px, ${10 * y / distance}px)`);
+      });
+    };
+    const blink = () => {
+      blinkTimer = window.setTimeout(() => {
+        face.animate([{ scale: '1 1' }, { scale: '1 0.06' }, { scale: '1 1' }], {
+          duration: 170, easing: 'ease-in-out',
+        });
+        blink();
+      }, 4000 + Math.random() * 5000);
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', follow);
+      document.removeEventListener('pointerleave', reset);
+      window.clearTimeout(blinkTimer);
+      reset();
+    };
+    const sync = () => {
+      stop();
+      if (!visible || document.hidden || !motion.matches) return;
+      window.addEventListener('pointermove', follow);
+      document.addEventListener('pointerleave', reset);
+      blink();
+    };
+    const observer = new IntersectionObserver(([entry]) => {
+      visible = entry.isIntersecting;
+      sync();
+    });
+    observer.observe(face);
+    motion.addEventListener('change', sync);
+    document.addEventListener('visibilitychange', sync);
+    return () => {
+      observer.disconnect();
+      motion.removeEventListener('change', sync);
+      document.removeEventListener('visibilitychange', sync);
+      stop();
+    };
+  }, []);
+
+  return (
+    <svg ref={ref} viewBox="0 0 202 124">
+      {[52, 150].map((x) => (
+        <g key={x} transform={`translate(${x} 62) rotate(16)`}>
+          <use href={`${eyes}#white`} />
+          <use href={`${eyes}#iris`} class="record-iris" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
 function HomeHero() {
+  const [turning, setTurning] = useState(false);
   return (
     <div class="flex flex-col items-center gap-6 lg:gap-10">
       <h1 class="sr-only">Side Eye</h1>
-      <SleeveStack size="var(--cover-size)" peek={0.57} fromPeek={0} class="home-record -rotate-5">
-        <HouseSleeve />
-      </SleeveStack>
+      <div class={`home-record relative -rotate-5 ${turning ? 'is-turning' : ''}`}
+        onAnimationEnd={(event) => {
+          if (event.animationName === 'vinyl-spin' || event.animationName === 'label-flash') setTurning(false);
+        }}
+      >
+        <SleeveStack size="var(--cover-size)" peek={0.57} fromPeek={0}>
+          <HouseSleeve><WatchingEyes /></HouseSleeve>
+        </SleeveStack>
+        <button
+          type="button"
+          class="absolute inset-0 z-10 cursor-pointer rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4"
+          aria-label="Spin the record"
+          onClick={() => setTurning(true)}
+        />
+      </div>
       <p class="text-center text-base text-balance text-base-content/75 sm:text-lg">
         <strong class="type-wide mb-1 block text-2xl text-base-content sm:text-3xl">
           You saved <em class="text-primary">that?</em>
