@@ -41,6 +41,12 @@ input::placeholder {
   color: color-mix(in oklab, currentColor 70%, transparent);
 }
 
+/* Keep the rolling digits in sync with the ring colour during a theme change. */
+.radial-progress .countdown > span::before,
+.radial-progress .countdown > span::after {
+  transition-property: top, width, opacity;
+}
+
 html {
   scrollbar-color: color-mix(in oklab, var(--color-base-content) 40%, transparent) transparent;
 }
@@ -87,8 +93,19 @@ a {
 
 .house-sleeve {
   position: relative;
-  background: #e3b04b;
-  color: #121f19;
+  background: var(--sleeve);
+  color: var(--ink);
+}
+
+.theme-disc {
+  width: 1.875rem;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle, var(--ink) 0 7%, var(--sleeve) 8% 33%, transparent 30%),
+    conic-gradient(from 25deg, transparent 30%, #ffffff36 39%, transparent 45% 80%, #ffffff36 89%, transparent 95%),
+    repeating-radial-gradient(circle, var(--ink) 0 2px, color-mix(in srgb, var(--ink), white 13%) 2px 3px);
+  border: 2px solid var(--stripe);
   height: 100%;
 }
 
@@ -97,6 +114,7 @@ a {
 }
 
 .record-iris {
+  color: var(--sleeve);
   transform: var(--gaze, translate(12px, -1px));
   transition: transform 110ms ease-out;
 }
@@ -372,12 +390,12 @@ a {
    Lit height is a clip-path driven by --t / --b (inset from top / bottom), so segments never stretch. */
 
 .meter {
-  --brass: #e3b04b;
+  --brass: var(--sleeve);
   --meter-text: #e9efe6;
   position: relative;
   padding: 2.75rem 1.5rem 1rem;
   border-radius: var(--radius-box);
-  background: radial-gradient(120% 90% at 50% 0%, #1a2a21, #0a120d 72%);
+  background: radial-gradient(120% 90% at 50% 0%, color-mix(in srgb, var(--ink), white 5%), color-mix(in srgb, var(--ink), black 45%) 72%);
   border: 1px solid color-mix(in oklab, var(--brass) 50%, transparent);
   box-shadow:
     inset 0 2px 14px rgb(0 0 0 / 0.65),
@@ -644,6 +662,7 @@ a {
 }
 
 .player-cover {
+  --sleeve: #e3b04b;
   display: flex;
   height: 100%;
   flex-direction: column;

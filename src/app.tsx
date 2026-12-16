@@ -5,7 +5,7 @@ import { getAppChoice } from './spotify/apps';
 import { getAccessToken, handleCallback, hasRequiredScopes, loggedInClientId, logout } from './spotify/auth';
 import { fetchProfile, NotRegisteredError, type Profile } from './spotify/library';
 import { SpotifyError } from './spotify/api';
-import { Avatar, IconLogout, PlayerOrderContext, ThemeToggle, ToastProvider, useConfirm, SideEyeMark, type RosterEntry } from './components/ui';
+import { Avatar, IconLogout, PlayerOrderContext, AppearancePicker, ToastProvider, useConfirm, SideEyeMark, type RosterEntry } from './components/ui';
 import { HomeScreen } from './screens/Home';
 import { LobbyScreen } from './screens/Lobby';
 import { AdminScreen } from './screens/Admin';
@@ -199,7 +199,7 @@ export function App() {
                     </ul>
                   </div>
                 )}
-                <ThemeToggle />
+                <AppearancePicker />
               </div>
             </div>
           </header>

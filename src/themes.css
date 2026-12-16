@@ -1,14 +1,16 @@
-/*
- * Colour themes: Moss in a dark and a light variant (`moss-dark` / `moss-light`).
- * The other palettes that were tried (afterhours, mixtape, darkroom, synth, riso) are in git history.
- */
+/* Shared daisyUI tokens. The mode supplies Moss defaults and semantic colours. */
+[data-theme] {
+  --radius-selector: 2rem;
+  --radius-field: 2rem;
+  --radius-box: 1rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
 
-/* ───────────── Moss: an old hi-fi, green felt and brass ───────────── */
-
-@plugin "daisyui/theme" {
-  name: "moss-dark";
-  default: false;
-  prefersdark: false;
+[data-theme$="-dark"] {
   color-scheme: dark;
   --color-base-100: #192a22;
   --color-base-200: #121f19;
@@ -30,20 +32,9 @@
   --color-warning-content: #2b1600;
   --color-error: #ff7a6b;
   --color-error-content: #2e0805;
-  --radius-selector: 2rem;
-  --radius-field: 2rem;
-  --radius-box: 1rem;
-  --size-selector: 0.25rem;
-  --size-field: 0.25rem;
-  --border: 1px;
-  --depth: 0;
-  --noise: 0;
 }
 
-@plugin "daisyui/theme" {
-  name: "moss-light";
-  default: false;
-  prefersdark: false;
+[data-theme$="-light"] {
   color-scheme: light;
   --color-base-100: #fcfdf9;
   --color-base-200: #eef2e7;
@@ -65,12 +56,134 @@
   --color-warning-content: #ffffff;
   --color-error: #c23a2a;
   --color-error-content: #ffffff;
-  --radius-selector: 2rem;
-  --radius-field: 2rem;
-  --radius-box: 1rem;
-  --size-selector: 0.25rem;
-  --size-field: 0.25rem;
-  --border: 1px;
-  --depth: 0;
-  --noise: 0;
+}
+
+[data-theme$="-dark"]:where(:not([data-theme^="moss-"])) {
+  --color-primary-content: var(--color-base-200);
+  --color-secondary-content: var(--color-base-200);
+  --color-accent-content: var(--color-base-200);
+  --color-neutral: var(--color-base-300);
+  --color-neutral-content: var(--color-base-content);
+}
+
+[data-theme$="-light"]:where(:not([data-theme^="moss-"])) {
+  --color-secondary-content: var(--color-base-content);
+  --color-neutral: var(--color-base-content);
+  --color-neutral-content: var(--color-base-100);
+}
+
+[data-theme="midnight-dark"] {
+  --color-base-100: #192840;
+  --color-base-200: #0d192d;
+  --color-base-300: #293e5b;
+  --color-base-content: #eaf5ff;
+  --color-primary: #88ceff;
+  --color-secondary: #afafff;
+  --color-accent: #74e2db;
+}
+
+[data-theme="midnight-light"] {
+  --color-base-100: #fafdff;
+  --color-base-200: #e9f1fb;
+  --color-base-300: #cedff3;
+  --color-base-content: #152642;
+  --color-primary: #185a9a;
+  --color-secondary: #b5bcff;
+  --color-accent: #116c75;
+}
+
+[data-theme="cherry-dark"] {
+  --color-base-100: #391824;
+  --color-base-200: #260e19;
+  --color-base-300: #542332;
+  --color-base-content: #ffeef0;
+  --color-primary: #ff8298;
+  --color-secondary: #ffb99b;
+  --color-accent: #e9b5ea;
+}
+
+[data-theme="cherry-light"] {
+  --color-base-100: #fffbfa;
+  --color-base-200: #fbeaed;
+  --color-base-300: #f3d2db;
+  --color-base-content: #3e1221;
+  --color-primary: #a5173c;
+  --color-secondary: #ffbda9;
+  --color-accent: #873d70;
+}
+
+[data-theme="mixtape-dark"] {
+  --color-base-100: #232546;
+  --color-base-200: #161731;
+  --color-base-300: #353763;
+  --color-base-content: #f9f3ff;
+  --color-primary: #ff71ce;
+  --color-secondary: #ffce5c;
+  --color-accent: #69e4d8;
+}
+
+[data-theme="mixtape-light"] {
+  --color-base-100: #fdfbff;
+  --color-base-200: #efeafa;
+  --color-base-300: #dfd5f3;
+  --color-base-content: #272143;
+  --color-primary: #aa116f;
+  --color-secondary: #ffce5c;
+  --color-accent: #006f72;
+}
+
+[data-theme="espresso-dark"] {
+  --color-base-100: #33251f;
+  --color-base-200: #211712;
+  --color-base-300: #4b372a;
+  --color-base-content: #fff1dd;
+  --color-primary: #ecb377;
+  --color-secondary: #e2a09a;
+  --color-accent: #c4d59c;
+}
+
+[data-theme="espresso-light"] {
+  --color-base-100: #fffaf1;
+  --color-base-200: #f4e8d6;
+  --color-base-300: #e5d1b5;
+  --color-base-content: #332015;
+  --color-primary: #80411d;
+  --color-secondary: #eab578;
+  --color-accent: #5c652c;
+}
+
+[data-theme="mono-dark"] {
+  --color-base-100: #1b1b1d;
+  --color-base-200: #0e0e10;
+  --color-base-300: #333337;
+  --color-base-content: #f4f4f5;
+  --color-primary: #e5e5e8;
+  --color-secondary: #bcbcc5;
+  --color-accent: #cfcfd4;
+}
+
+[data-theme="mono-light"] {
+  --color-base-100: #ffffff;
+  --color-base-200: #f1f1f2;
+  --color-base-300: #dedee1;
+  --color-base-content: #1c1c20;
+  --color-primary: #29292f;
+  --color-secondary: #d1d1d6;
+  --color-accent: #494950;
+}
+
+/* The sleeve and the amplifier keep their printed ink and dark display in daylight. */
+[data-theme] {
+  --sleeve: var(--color-primary);
+  --stripe: var(--color-secondary);
+  --ink: var(--color-base-200);
+}
+[data-theme$="-light"] {
+  --sleeve: var(--color-secondary);
+  --stripe: var(--color-primary);
+  --ink: var(--color-base-content);
+}
+[data-theme^="moss-"] {
+  --ink: #121f19;
+  --stripe: #ff8f70;
 }

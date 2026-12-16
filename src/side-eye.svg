@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 124">
+<svg color="#e3b04b" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 202 124">
   <defs>
     <ellipse id="white" rx="46" ry="59" fill="#eef3e8" stroke="#121f19" stroke-width="6"/>
     <g id="iris">
       <ellipse rx="28" ry="42" fill="#121f19"/>
-      <ellipse rx="12" ry="17" fill="#e3b04b"/>
+      <ellipse rx="12" ry="17" fill="currentColor"/>
       <ellipse rx="5" ry="7" fill="#121f19"/>
       <ellipse cx="-9" cy="-23" rx="6" ry="9" fill="#eef3e8"/>
     </g>

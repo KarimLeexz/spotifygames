@@ -15,8 +15,9 @@
         // ?theme=light|dark only on the local dev server, for screenshots.
         var dev = location.hostname === '127.0.0.1';
         var t = (dev && new URLSearchParams(location.search).get('theme')) || localStorage.getItem('sg.theme');
-        document.documentElement.setAttribute('data-theme', 'moss-' + (t === 'light' ? 'light' : 'dark'));
-        localStorage.removeItem('sg.palette');
+        var palette = localStorage.getItem('sg.palette');
+        if (!['midnight', 'cherry', 'mixtape', 'espresso', 'mono'].includes(palette)) palette = 'moss';
+        document.documentElement.dataset.theme = palette + (t === 'light' ? '-light' : '-dark');
       } catch (e) {}
     </script>
   </head>

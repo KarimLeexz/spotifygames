@@ -1,8 +1,8 @@
 import type { ComponentChildren, JSX } from 'preact';
 import { createContext } from 'preact';
-import { useCallback, useContext, useRef, useState } from 'preact/hooks';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { defaultLabel, LABEL_PATTERN_COUNT, type LabelChoice } from '../../shared/protocol';
-import { applyMode, currentMode, type Mode } from '../theme';
+import { currentTheme, palettes, previewTheme, saveTheme, type Theme } from '../theme';
 import eyes from '../side-eye.svg?no-inline';
 
 // ───────────────────────────── icons ─────────────────────────────
@@ -77,7 +77,12 @@ export const IconExternal = svg('M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 
 // ───────────────────────────── record ─────────────────────────────
 
 export function SideEyeMark({ class: cls = 'w-11' }: IconProps) {
-  return <img src={eyes} width="202" height="124" class={cls} alt="" />;
+  return (
+    <svg viewBox="0 0 202 124" class={cls} style={{ color: 'var(--sleeve)' }} aria-hidden="true">
+      <use href={`${eyes}#eye`} x="52" y="62" />
+      <use href={`${eyes}#eye`} x="150" y="62" />
+    </svg>
+  );
 }
 
 /** The house sleeve doubles as artwork for tracks without a cover. */
@@ -95,7 +100,7 @@ export function HouseSleeve({ children }: { children?: ComponentChildren }) {
         </g>
         <g fill="none" stroke-width="18">
           <path d="M-10 87 C80 87 70 200 170 200 S280 87 370 87" stroke="currentColor" />
-          <path d="M-10 110 C80 110 70 223 170 223 S280 110 370 110" stroke="#ff8f70" />
+          <path d="M-10 110 C80 110 70 223 170 223 S280 110 370 110" stroke="var(--stripe)" />
           <path d="M-10 133 C80 133 70 246 170 246 S280 133 370 133" stroke="#eef3e8" />
         </g>
         <text class="type-display" x="53" y="321" font-size="82" textLength="317" lengthAdjust="spacingAndGlyphs" transform="skewX(-6)">Side Eye</text>
@@ -164,23 +169,95 @@ export function SleeveStack({
 
 // ───────────────────────────── theme ─────────────────────────────
 
-export function ThemeToggle() {
-  const [mode, setMode] = useState<Mode>(currentMode);
-  const toggle = (next: Mode) => {
-    setMode(next);
-    applyMode(next);
+const IconPalette = svg(
+  <>
+    <path d="M12 22a10 10 0 1 1 10-10c0 3-2 4-4 4h-3a2 2 0 0 0-1.6 3.2A1.75 1.75 0 0 1 12 22Z" />
+    <path d="M6.5 12h.1M9 7.5h.1M14 7h.1M17.5 11h.1" stroke-width="2.8" />
+  </>,
+);
+
+export function AppearancePicker() {
+  const [theme, setTheme] = useState(currentTheme);
+  const [hover, setHover] = useState<Theme['palette'] | null>(null);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+
+  useLayoutEffect(() => {
+    if (hover && open) {
+      previewTheme({ ...theme, palette: hover });
+      return () => previewTheme(theme);
+    }
+    previewTheme(theme);
+  }, [theme, hover, open]);
+
+  const close = () => {
+    setHover(null);
+    setOpen(false);
   };
+
+  useEffect(() => {
+    if (!open) return;
+    const dismiss = (event: Event) => {
+      if (!root.current?.contains(event.target as Node)) close();
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        close();
+        trigger.current?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+      document.removeEventListener('keydown', escape);
+    };
+  }, [open]);
+
+  const choose = (next: Theme) => {
+    setHover(null);
+    setTheme(next);
+    saveTheme(next);
+  };
+
   return (
-    <label class="btn btn-ghost btn-circle swap swap-rotate" title={mode === 'dark' ? 'Light mode' : 'Dark mode'}>
-      <input
-        type="checkbox"
-        aria-label="Light mode"
-        checked={mode === 'light'}
-        onChange={(e) => toggle(e.currentTarget.checked ? 'light' : 'dark')}
-      />
-      <IconSun class="swap-on size-5" />
-      <IconMoon class="swap-off size-5" />
-    </label>
+    <div ref={root} class="relative">
+      <button ref={trigger} class="btn btn-ghost btn-circle" title="Appearance" aria-label="Appearance"
+        aria-expanded={open} onClick={() => open ? close() : setOpen(true)}>
+        <IconPalette />
+      </button>
+      {open && (
+        <section aria-label="Appearance" class="absolute right-0 z-40 mt-2 max-h-[calc(100dvh-5rem)] w-64 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-box bg-base-100 p-3 shadow-xl">
+          <div class="mb-2 flex items-center justify-between border-b border-base-300 px-2 pt-1 pb-3">
+            <h2 class="type-wide">Appearance</h2>
+            <label class="toggle toggle-xl text-primary" title={theme.mode === 'dark' ? 'Light mode' : 'Dark mode'}>
+              <input type="checkbox" role="switch" aria-label="Dark mode" checked={theme.mode === 'dark'}
+                onChange={(event) => choose({ ...theme, mode: event.currentTarget.checked ? 'dark' : 'light' })} />
+              <IconSun class="w-auto" />
+              <IconMoon class="w-auto" />
+            </label>
+          </div>
+          <div role="group" aria-label="Theme">
+            {palettes.map((palette) => (
+              <button key={palette} aria-pressed={theme.palette === palette}
+                class="flex w-full cursor-pointer items-center gap-3 rounded-lg px-2 py-2 text-sm font-semibold capitalize hover:bg-base-200 focus-visible:-outline-offset-2"
+                onPointerEnter={(event) => {
+                  if (event.pointerType === 'mouse') setHover(palette);
+                }}
+                onPointerLeave={() => setHover(null)}
+                onClick={() => choose({ ...theme, palette })}>
+                <span aria-hidden="true" class="theme-disc" data-theme={`${palette}-${theme.mode}`} />
+                {palette}
+                {theme.palette === palette && <IconCheck class="ml-auto size-5 text-primary" />}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
   );
 }
 
