@@ -100,8 +100,8 @@ const TOP_RANGES = [
 ] as const satisfies readonly { kind: keyof typeof TOP_SOURCE; range: string; key: keyof TopRanks }[];
 
 /**
- * Collects liked songs, all tracks of saved albums, all tracks of own playlists, the tracks the
- * user added to collaborative playlists and the user's top tracks (4 weeks / 6 months / 1 year).
+ * Collects liked songs, all tracks of saved albums, the user's additions to own and collaborative
+ * playlists and the user's top tracks (4 weeks / 6 months / 1 year).
  * Spotify does not expose items of merely followed playlists. Tracks that are not playable in the
  * user's country are dropped. Single failing pages are skipped (and reported) instead of failing
  * the whole library.
@@ -118,7 +118,7 @@ export async function fetchLibrary(me: Profile, onProgress: ProgressFn, log: Log
   let pagesFailed = 0;
   let skipped = 0;
   let unplayable = 0;
-  let othersInCollab = 0;
+  let excludedPlaylistItems = 0;
   let lastError: unknown = null;
   const report = () => onProgress(loaded, Math.max(total, loaded), stage);
   const addSource = (name: string, kind: SourceKind) => {
@@ -254,7 +254,7 @@ export async function fetchLibrary(me: Profile, onProgress: ProgressFn, log: Log
     report();
   });
 
-  // Own playlists (all tracks) + collaborative playlists (only tracks the user added)
+  // Playlist ownership alone doesn't establish who added a track.
   let playlistsDone = 0;
   stage = `Playlists 0 / ${ownPlaylists.length}`;
   report();
@@ -264,9 +264,8 @@ export async function fetchLibrary(me: Profile, onProgress: ProgressFn, log: Log
       onPage: (items) => {
         pagesOk++;
         for (const it of items) {
-          // Unknown adder (field missing) counts as the user's own addition.
-          if (pl.collaborative && it?.added_by?.id && it.added_by.id !== me.id) {
-            othersInCollab++;
+          if (!it?.added_by?.id || it.added_by.id !== me.id) {
+            excludedPlaylistItems++;
             continue;
           }
           add(it?.item ?? it?.track, src);
@@ -290,7 +289,7 @@ export async function fetchLibrary(me: Profile, onProgress: ProgressFn, log: Log
     pagesFailed,
     skippedEstimate: skipped,
     unplayable,
-    othersInCollab,
+    excludedPlaylistItems,
     hasTop,
     topTracks: tracks.filter((t) => t.tr).length,
     durationMs,

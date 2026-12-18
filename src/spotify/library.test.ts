@@ -78,7 +78,7 @@ describe('fetchLibrary', () => {
             { id: 'fol', name: 'Followed', collaborative: false, owner: { id: 'friend' }, items: { total: 1 } },
           ]);
         }
-        if (u.pathname === '/v1/playlists/own/items') return page([{ item: track(3), added_by: { id: 'friend' } }]);
+        if (u.pathname === '/v1/playlists/own/items') return page([{ item: track(3), added_by: { id: 'me' } }]);
         if (u.pathname === '/v1/playlists/col/items') {
           return page([
             { item: track(4), added_by: { id: 'me' } },
@@ -102,6 +102,39 @@ describe('fetchLibrary', () => {
     expect(lib.kinds[t4.src[0]]).toBe('collab');
     expect(lib.hasTop).toBe(true);
     expect(urls.filter((x) => !x.includes('/me/playlists')).every((x) => x.includes('market=from_token'))).toBe(true);
+  });
+
+  it('credits only the adder across the owner and collaborators, even with missing metadata', async () => {
+    const page = (items: unknown[]) => Response.json({ items, total: items.length, next: null });
+    const owner = { id: 'owner' };
+    vi.stubGlobal('fetch', async (url: string) => {
+      switch (new URL(url).pathname) {
+        case '/v1/me/playlists':
+          return page([
+            { id: 'shared', name: 'Shared', owner, collaborative: true },
+            { id: 'personal', name: 'Personal', owner, collaborative: false },
+          ]);
+        case '/v1/playlists/shared/items':
+          return page([
+            { item: track(1), added_by: { id: 'friend' } },
+            { track: track(2), added_by: owner },
+            { item: track(3), added_by: null },
+            { item: track(4) },
+            { item: track(5), added_by: {} },
+          ]);
+        case '/v1/playlists/personal/items':
+          return page([{ item: track(6), added_by: { id: 'friend' } }, { item: track(7) }]);
+        default:
+          return page([]);
+      }
+    });
+    const songsFor = async (id: string) => {
+      const lib = await fetchLibrary({ id, name: id }, () => {});
+      return lib.tracks.map((t) => t.i);
+    };
+    expect(await songsFor('owner')).toEqual(['t2']);
+    expect(await songsFor('friend')).toEqual(['t1']);
+    expect(await songsFor('third')).toEqual([]);
   });
 
   it('still loads when top tracks are not permitted', async () => {

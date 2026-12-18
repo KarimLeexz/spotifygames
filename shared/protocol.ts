@@ -36,7 +36,7 @@ export type SourceKind = 'liked' | 'album' | 'playlist' | 'collab' | 'top_short'
 export const SOURCE_KINDS: { kind: SourceKind; label: string; hint?: string }[] = [
   { kind: 'liked', label: 'Liked Songs' },
   { kind: 'album', label: 'Saved albums' },
-  { kind: 'playlist', label: 'Own playlists' },
+  { kind: 'playlist', label: 'Own playlists', hint: 'only songs you added' },
   { kind: 'collab', label: 'Collaborative playlists', hint: 'only songs you added' },
   { kind: 'top_short', label: 'Top songs · 4 weeks' },
   { kind: 'top_medium', label: 'Top songs · 6 months' },

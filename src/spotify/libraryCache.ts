@@ -4,9 +4,9 @@ import type { Library } from './library';
  * Caches a player's loaded library in IndexedDB, so a page reload doesn't fetch everything
  * from Spotify again (that's what runs into Spotify's rate limit).
  *
- * Bump VERSION whenever the shape of `Library`/`TrackIn` or the matching key changes.
+ * Bump VERSION when the library shape, matching key or attribution rules change.
  */
-const VERSION = 1;
+const VERSION = 2;
 const MAX_AGE_MS = 12 * 60 * 60_000;
 const DB = 'sg-cache';
 const STORE = 'libraries';

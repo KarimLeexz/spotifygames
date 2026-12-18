@@ -28,7 +28,7 @@ The songs are not a generic quiz catalogue but the players' own libraries (liked
 ## Capabilities and Constraints
 
 - Spotify login via PKCE in the browser; Spotify Development Mode apps allow only 5 users each, so there are several built-in apps plus a "use your own Spotify app" option and an access-request flow with an admin page (`?admin`).
-- Song pool sources are toggled by the host: Liked Songs, saved albums, own playlists, collaborative playlists (only tracks the player added), top songs (4 weeks / 6 months / 1 year). Followed playlists are not readable through the Spotify API.
+- Song pool sources are toggled by the host: Liked Songs, saved albums, own and collaborative playlists (only tracks Spotify identifies as added by the player), top songs (4 weeks / 6 months / 1 year). Followed playlists are not readable through the Spotify API.
 - Scoring: multi-select votes, +3 per correct person, −1 per wrong one (host-configurable), no vote = 0. Host picks number of rounds or target score.
 - Players can disconnect and rejoin, join mid-game, and be kicked by the host. Leaving removes the player's score and songs from the lobby.
 - Libraries only live in the lobby's memory while it runs.
