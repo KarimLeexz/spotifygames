@@ -1,5 +1,7 @@
 import type { TrackIn } from '../../shared/protocol';
 
+const BLOCKED_ARTIST_ID = '3meJIgRw7YleJrmbpbJK6S'; // Die drei ???
+
 export interface SongGroup {
   /** All Spotify track ids that belong to this song (across players). */
   trackIds: string[];
@@ -46,6 +48,7 @@ export function buildIndex(libs: Map<string, LibraryLike>): SongIndex {
   for (const lib of libs.values()) {
     for (const t of lib.tracks) {
       if (nodeOf.has(t.i)) continue;
+      if (t.a.some((artist) => artist?.[0] === BLOCKED_ARTIST_ID)) continue;
       const node = parent.length;
       parent.push(node);
       nodeOf.set(t.i, node);
@@ -67,7 +70,9 @@ export function buildIndex(libs: Map<string, LibraryLike>): SongIndex {
   for (const [pid, lib] of libs) {
     const mine = new Set<number>();
     for (const t of lib.tracks) {
-      const root = find(nodeOf.get(t.i)!);
+      const node = nodeOf.get(t.i);
+      if (node === undefined) continue; // Excluded from the song pool.
+      const root = find(node);
       let gi = groupOfRoot.get(root);
       if (gi === undefined) {
         gi = groups.length;
