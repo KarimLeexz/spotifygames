@@ -25,5 +25,8 @@ function spaFallback(): Plugin {
 
 export default defineConfig({
   base: process.env.VITE_BASE || '/',
+  build: {
+    rolldownOptions: { input: ['index.html', 'privacy.html', 'terms.html'] },
+  },
   plugins: [preact(), tailwindcss(), spaFallback()],
 });

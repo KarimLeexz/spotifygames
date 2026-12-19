@@ -74,7 +74,6 @@ export function LobbyScreen({ code, create, profile }: Props) {
             userAgent: navigator.userAgent,
             language: navigator.language,
             app: appLabel(getAppChoice()),
-            spotifyUser: profile.id,
           });
         }
       },

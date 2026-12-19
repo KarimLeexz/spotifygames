@@ -222,7 +222,11 @@ export function App() {
             </main>
           </LobbyBarContext.Provider>
 
-          <footer class="footer footer-center px-4 pt-2 pb-6 text-xs text-base-content/70">
+          <footer class="footer footer-center gap-2 px-4 pt-2 pb-6 text-xs text-base-content/75">
+            <nav aria-label="Legal" class="flex flex-wrap justify-center gap-x-5 gap-y-1 text-sm">
+              <a class="link hover:text-primary" href={APP_URL + 'terms.html'} target="_blank" rel="noreferrer">Terms of Service</a>
+              <a class="link hover:text-primary" href={APP_URL + 'privacy.html'} target="_blank" rel="noreferrer">Privacy Policy</a>
+            </nav>
             <p>Not affiliated with Spotify.</p>
           </footer>
           {confirmDialog}

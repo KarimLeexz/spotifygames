@@ -489,7 +489,7 @@ function RequestForm({ access }: { access: AccessState }) {
           Waiting for the admin to add you to <b>{app}</b>
         </p>
         <button class="btn btn-ghost btn-xs self-start" onClick={access.clear}>
-          Cancel request
+            Stop checking on this device
         </button>
       </div>
     );
